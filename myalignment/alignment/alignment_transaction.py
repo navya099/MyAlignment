@@ -58,19 +58,26 @@ class AlignmentTransaction:
 
     def _build_result(self) -> Alignment:
         original = self._original
+        carried = original
         result = original
+        profiles = self._pending.get("profiles")
         entities = self._pending.get("entities")
         if entities is not None and (
             original.entities._pi_input is None or original.entities._pi_input != entities._pi_input
         ):
-            result = original._with_restationed_geometry(
+            if profiles is not None:
+                # Only surviving profiles follow the old geometry into the new station system.
+                # A discarded dynamic EG may have no TIN coverage at the new location.
+                final_ids = {id(profile) for profile in profiles}
+                retained = tuple(profile for profile in original.profiles if id(profile) in final_ids)
+                carried = replace(original, profiles=retained)
+            result = carried._with_restationed_geometry(
                 entities, EditStationMap.between(original.entities, entities),
             )
 
         # 명시적으로 새로 제공한 종단과 구조물은 편집 후 측점으로 해석한다.
-        if "profiles" in self._pending:
-            profiles = self._pending["profiles"]
-            by_identity = {id(a): b for a, b in zip(original.profiles, result.profiles)}
+        if profiles is not None:
+            by_identity = {id(a): b for a, b in zip(carried.profiles, result.profiles, strict=True)}
             replacements = {
                 old.name: new.name for old, new in zip(original.profiles, profiles) if old is not new
             }
@@ -117,12 +124,12 @@ class AlignmentTransaction:
         return self
 
     def update_profile(self, profile: Profile) -> "AlignmentTransaction":
-        """프로파일 교체/추가."""
+        """이름과 유형이 일치하는 종단을 교체한다. 이름이 새로우면 같은 유형의 첫 종단을 교체한다."""
         profiles = list(self._pending.get("profiles", self._original.profiles))
-        for i, p in enumerate(profiles):
-            if p.profile_type == profile.profile_type:
-                profiles[i] = profile
-                break
+        candidates = [i for i, p in enumerate(profiles) if p.profile_type == profile.profile_type]
+        if candidates:
+            index = next((i for i in candidates if profiles[i].name == profile.name), candidates[0])
+            profiles[index] = profile
         else:
             profiles.append(profile)
         self._pending['profiles'] = tuple(profiles)

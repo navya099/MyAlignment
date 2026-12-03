@@ -1,25 +1,16 @@
 """LandXML 1.2 지표면의 완성된 TIN 삼각망 입출력."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
 
+from myalignment._landxml import _TAGS, new_document, read_document, write_document
 from myalignment.surface.tin_point import TinPoint
 from myalignment.surface.triangle import Triangle
 
 if TYPE_CHECKING:
     from myalignment.surface.tin_surface import TinSurface
-
-
-_NS = "http://www.landxml.org/schema/LandXML-1.2"
-_TAGS = {"": _NS}
-_METRES = {
-    (f"{{{_NS}}}Metric", "meter"): 1.0,
-    (f"{{{_NS}}}Imperial", "foot"): 0.3048,
-    (f"{{{_NS}}}Imperial", "USSurveyFoot"): 1200 / 3937,
-}
 
 
 def _ordered_vertices(face: Triangle, points: tuple[TinPoint, ...], seen: set) -> tuple[int, int, int]:
@@ -38,17 +29,7 @@ def _ordered_vertices(face: Triangle, points: tuple[TinPoint, ...], seen: set) -
 
 
 def read_mesh(path: str | Path, name: str | None) -> tuple[str, tuple[TinPoint, ...], tuple[Triangle, ...]]:
-    root = ET.parse(path).getroot()
-    if root.tag != f"{{{_NS}}}LandXML" or root.get("version") != "1.2":
-        raise ValueError("Expected a LandXML 1.2 document")
-
-    units = root.findall("Units/*", _TAGS)
-    if len(units) != 1:
-        raise ValueError("Expected one LandXML unit system")
-    factor = _METRES.get((units[0].tag, units[0].get("linearUnit")))
-    if factor is None:
-        raise ValueError("LandXML Units must specify meter, foot or USSurveyFoot")
-
+    root, factor = read_document(path)
     surfaces = root.findall("Surfaces/Surface", _TAGS)
     selected = [s for s in surfaces if name is None or s.get("name") == name]
     if len(selected) != 1:
@@ -109,13 +90,7 @@ def read_mesh(path: str | Path, name: str | None) -> tuple[str, tuple[TinPoint, 
 def write_mesh(surface: TinSurface, path: str | Path) -> None:
     if not surface.name.strip() or not surface.triangles:
         raise ValueError("LandXML export requires a named TIN with at least one face")
-    now = datetime.now(timezone.utc)
-    root = ET.Element("LandXML", xmlns=_NS, version="1.2", date=now.date().isoformat(),
-                      time=now.timetz().isoformat(timespec="seconds"))
-    units = ET.SubElement(root, "Units")
-    ET.SubElement(units, "Metric", linearUnit="meter", areaUnit="squareMeter", volumeUnit="cubicMeter",
-                  temperatureUnit="celsius", pressureUnit="milliBars", angularUnit="decimal degrees",
-                  directionUnit="decimal degrees")
+    root = new_document()
     surfaces = ET.SubElement(root, "Surfaces")
     tin = ET.SubElement(surfaces, "Surface", name=surface.name)
     definition = ET.SubElement(tin, "Definition", surfType="TIN")
@@ -128,5 +103,4 @@ def write_mesh(surface: TinSurface, path: str | Path) -> None:
         ids = _ordered_vertices(face, surface.points, face_keys)
         ET.SubElement(faces, "F").text = " ".join(str(i + 1) for i in ids)
 
-    ET.indent(root)
-    ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+    write_document(root, path)

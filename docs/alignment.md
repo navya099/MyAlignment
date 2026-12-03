@@ -207,3 +207,27 @@ DxfWriter(scene).write("profile-geometry-labels.dxf")
 ```
 
 `fg_profile=`로 레이블을 추출할 종단을 지정합니다. 생략하면 선형에 연결된 계획 종단을 사용합니다. 원시 측점으로 좌표를 계산하고 `<[Station Value]>`에는 측점 방정식을 적용합니다. 포물선 PVI의 표고는 접선 교점에서 가져오며, 고점·저점의 표고는 곡선에서 계산합니다. `show_leader=True`는 표식기에서 텍스트로 지시선을 추가합니다.
+
+## LandXML 선형·종단 교환
+
+`Alignment.from_landxml()`은 LandXML 1.2 문서에서 하나의 선형과 그에 연결된 종단을 읽습니다. 선형이 여러 개면 `alignment_name`으로 선택합니다. 평면 좌표의 북좌표·동좌표를 내부 XY에 맞추고, 미터·국제 피트·미국 측량 피트의 좌표, 측점, 종단 표고와 곡선 길이를 미터로 변환합니다.
+
+```python
+from math import isclose
+
+from myalignment.alignment import Alignment
+from myalignment.profile import Profile
+
+axis = Alignment.from_pi_coords(
+    [(0, 0), (120, 0)], name="본선", start_station=1000,
+    profiles=[Profile.from_pvis([(1000, 95), (1060, 98, 30), (1120, 96)], name="계획고")],
+)
+axis.to_landxml("alignment.xml")
+restored = Alignment.from_landxml("alignment.xml", alignment_name="본선")
+assert isclose(restored.start_station, 1000)
+assert isclose(restored.fg_profile.elevation_at(1060), axis.fg_profile.elevation_at(1060))
+```
+
+직선, 원곡선, 한쪽 끝이 직선에 접하는 클로소이드와 일본식 3차 완화곡선을 읽습니다. 180°를 넘는 원곡선은 연속된 원곡선 요소로 나눕니다. 일본식 3차 완화곡선은 파일의 접선 기준 좌표와 지정 길이를 사용합니다. 종단은 `ProfSurf/PntList2D` 현황 종단과 `ProfAlign`의 PVI·대칭 포물선·비대칭 포물선을 처리합니다. 파일의 원시 측점과 측점 방정식으로 표시 측점을 다시 계산합니다.
+
+`to_landxml()`은 선형 하나와 산출된 종단 기하를 미터 단위 새 파일에 기록합니다. 좌표계 정보, 동적 EG의 원본 TIN 연결, 도면 스타일은 별도로 관리합니다. 원형 종곡선, 평행 완화곡선 및 LandXML 일본식 3차 곡선과 기하가 다른 기존 방식의 일본식 3차 곡선은 변환 오류로 표시합니다.
