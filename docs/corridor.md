@@ -79,6 +79,8 @@ assert surface.area_2d == 120
 
 `frequency`는 영역의 기본 샘플 간격이며 시작과 끝 측점을 포함합니다. `CorridorSurfaceSpec.sample_frequency`로 표면 추출 간격을 따로 설정할 수 있습니다. 표면 코드는 `TOP`, `DATUM`, `RAIL_TOP` 등을 제공하며, 사용자 정의 추출에는 `CUSTOM`과 `link_code` 또는 `point_code`를 지정합니다. 어셈블리에 해당 코드가 있어야 표면을 만들 수 있습니다.
 
+`build_surface()`에서 링크 코드로 만든 TIN은 인접한 두 횡단면에 모두 존재하는 링크의 폭만 차지합니다. 좌우 사면 사이와 영역 사이의 공백은 면적·토공량에서 빠집니다. `use_boundary=False`로 명시적 경계 객체를 생략해도 같은 면적을 얻습니다. 점 코드 추출과 기본 `RAIL_TOP`은 선택한 횡단점을 기준으로 표면을 만듭니다.
+
 선형 객체가 이미 있으면 `add_baseline_from_alignment(alignment, profile)`로 선형 이름과 전체 측점 범위를 가져올 수 있습니다. `name`, `start_station`, `end_station`으로 기준선 식별자와 범위를 지정할 수 있습니다. 종단을 전달한 경우 기준선의 전체 범위를 포함해야 합니다. 종단을 생략하면 기준 표고 0을 사용합니다. 이 방법으로 등록한 기준선도 표면을 추출할 때 선형 이름을 키로 하는 `alignments` 매핑을 사용합니다.
 
 ## 타깃 매핑
@@ -522,7 +524,8 @@ DxfWriter(PipeNetworkRenderer.render_plan(Scene(), network)).write("pipe-network
 ```
 
 - 각 관의 초기 관저고는 연결 구조물에서 가져옵니다. 관별로 `start_invert`와 `end_invert`를 지정할 수 있습니다. 완성된 관망의 구조물에는 연결 관 ID와 최저 접속 관저고가 기록됩니다. 구배는 관의 평면 길이를 기준으로 하며, 종점이 시점보다 낮으면 양수입니다.
-- 토피는 TIN 표고에서 외측 관정고를 뺀 값입니다. `min_cover`는 표고를 확인한 관 끝점의 최소값이며 미확인 상태는 `None`입니다. 관 중간의 토피는 별도 검토가 필요합니다. 유효성 검사는 기본값으로 최소 구배 0.5%와 끝점 토피 0.6m를 사용합니다. 참조 지표면을 지정했는데 끝점 표고를 확인할 수 없으면 검사 결과에 기록합니다.
+- 토피는 TIN 표고에서 외측 관정고를 뺀 값입니다. TIN을 전달하면 `pipe.min_cover`는 직선 관로가 지나는 모든 삼각면에서 구한 최소 토피입니다. 중간에 지형 자료가 끊기면 해당 관의 값은 `None`이며 검증 결과에 표시됩니다. `cover_start`와 `cover_end`로 각 끝의 토피를 따로 확인할 수 있습니다.
+- `network.min_cover`는 TIN이 전 구간을 덮는 관들의 최소값입니다. 전체 관망의 적합 여부는 `PipeNetworkValidator.validate(network)`로 확인합니다. 기본 기준은 최소 구배 0.5%와 최소 토피 0.6m입니다. 끝점 표고만 수동으로 입력한 관망의 집계는 입력된 끝점 값을 사용합니다.
 - `PipePart`에서 재질·단면 형상·두께를 지정합니다. 비원형 관은 `diameter_mm`을 내측 수직 높이로 사용하며, `width_mm`으로 내측 폭을 따로 지정할 수 있습니다. `with_parts_list()`에는 프로젝트 부품 목록 이름을 참조로 저장합니다.
 - `PipeNetwork3DRenderer.render()`는 관저고 경로와 구조물 림을 와이어프레임으로 그립니다. 종단 뷰의 `projections=`에는 `PipeNetworkRenderer.profile_projections(network, axis)`가 반환한 관 중심선 투영을 전달합니다.
 

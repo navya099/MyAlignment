@@ -2,6 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field, replace
 import math
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from myalignment.surface.boundary import Boundary
@@ -81,6 +82,24 @@ class TinSurface:
     # ================================================================
     # 생성
     # ================================================================
+    @classmethod
+    def from_landxml(cls, path: str | Path, *, surface_name: str | None = None) -> "TinSurface":
+        """LandXML 1.2 파일에서 이름으로 TIN을 선택하고 활성 삼각망을 m 단위로 읽는다.
+
+        지표면이 하나이면 이름을 생략할 수 있다. 지원하는 선형 단위는
+        meter, foot, USSurveyFoot이며 점과 삼각면이 모두 필요하다.
+        """
+        from myalignment.surface._landxml import read_mesh
+
+        name, points, triangles = read_mesh(path, surface_name)
+        return cls(name=name, points=points, triangles=triangles)
+
+    def to_landxml(self, path: str | Path) -> None:
+        """경계와 브레이크라인이 적용된 현재 TIN을 LandXML 1.2 파일로 저장한다."""
+        from myalignment.surface._landxml import write_mesh
+
+        write_mesh(self, path)
+
     @classmethod
     def from_points(
         cls,

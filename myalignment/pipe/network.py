@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from myalignment.pipe._cover import minimum_covers
 from myalignment.pipe.pipe import Pipe
 from myalignment.pipe.structure import Structure
 
@@ -88,22 +89,26 @@ class PipeNetwork:
 
     @property
     def min_cover(self) -> float | None:
-        """표고가 확인된 관 끝점의 최소 토피."""
-        return min((value for pipe in self.pipes for value in (pipe.cover_start, pipe.cover_end)
+        """TIN으로 평가한 관별 최소 토피. 끝점 표고만 직접 입력했으면 끝점을 사용한다."""
+        if self.cover_sampled:
+            return min((pipe.min_cover for pipe in self.pipes if pipe.min_cover is not None), default=None)
+        return min((value for pipe in self.pipes for value in (pipe.min_cover, pipe.cover_start, pipe.cover_end)
                     if value is not None), default=None)
 
     def with_cover_from(self, surface: TinSurface) -> PipeNetwork:
-        """TIN이 덮는 관 끝점의 지표 표고를 저장한다."""
+        """끝점 지표 표고와 TIN이 전체 길이를 덮는 관의 최소 토피를 저장한다."""
 
         def elevation(point):
             if point is None or surface.triangle_at(point.x, point.y) is None:
                 return None
             return surface.elevation_at(point.x, point.y)
 
+        runs = ((pipe.centerline, pipe.part.outer_diameter_mm / 2000) for pipe in self.pipes)
         return replace(self, cover_sampled=True, reference_surface=surface.name or self.reference_surface, pipes=tuple(
             replace(
                 pipe, surface_name=surface.name or pipe.surface_name or self.reference_surface,
                 start_surface_elevation=elevation(pipe.start_point), end_surface_elevation=elevation(pipe.end_point),
+                min_cover=cover,
             )
-            for pipe in self.pipes
+            for pipe, cover in zip(self.pipes, minimum_covers(runs, surface), strict=True)
         ))

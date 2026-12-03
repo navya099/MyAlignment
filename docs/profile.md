@@ -2,6 +2,69 @@
 
 `ProfileBuilder`로 설계 종단(`ProfileType.FG`)과 현황 종단(`ProfileType.EG`)을 구성합니다. 입력 측점은 선형의 원시 측점과 맞춥니다. 인접 종단 요소의 경계 측점과 표고는 연속이어야 합니다. 접선 연결부의 구배까지 연속이어야 하는 모델은 `build(validate_grades=True)`로 검증할 수 있습니다.
 
+## 측점·표고 데이터 일괄 입력
+
+`Profile.from_points()`는 `(원시 측점, 표고)` 행을 받아 인접 점을 직선으로 연결합니다. 목록, 제너레이터, `zip(stations, elevations)`을 전달할 수 있습니다. CSV는 `Profile.from_csv()`로 직접 읽습니다.
+
+```python
+from pathlib import Path
+
+from myalignment.alignment import Alignment
+from myalignment.profile import Profile
+
+path = Path("ground.csv")
+path.write_text("station,elevation\n1000,95\n1050,97\n1100,96\n", encoding="utf-8")
+ground = Profile.from_csv(path, name="Ground")
+axis = Alignment.from_pi_coords([(0, 0), (100, 0)], start_station=1000, profiles=[ground])
+assert axis.eg_profile.elevation_at(1025) == 96
+```
+
+기본 CSV 헤더는 `station`, `elevation`입니다. 다른 헤더나 구분자는 `station_column`, `elevation_column`, `delimiter`로 지정합니다. 측점과 표고만 읽으면 기본값으로 현황 종단(EG)을 만듭니다. 원시 측점은 두 개 이상이어야 하며 중복 없이 오름차순으로 입력합니다. 기존 빌더에 접선 구간을 일괄 추가하려면 `ProfileBuilder.add_points()`를 사용합니다.
+
+## TIN에서 현황 종단 추출
+
+`Profile.from_surface()`는 중심선 또는 일정 횡거의 경로를 따라 현황 종단(EG)을 만듭니다. 시작·끝 측점은 원시 측점이고 생략하면 선형 전체를 사용합니다. 진행 방향의 오른쪽 횡거가 양수입니다.
+
+```python
+from math import isclose
+
+from myalignment.alignment import Alignment
+from myalignment.profile import Profile
+from myalignment.surface import TinSurface
+
+ground = TinSurface.from_points([
+    (0, -5, 98), (100, -5, 108), (100, 5, 112), (0, 5, 102),
+])
+axis = Alignment.from_pi_coords([(0, 0), (100, 0)], start_station=1000)
+eg = Profile.from_surface(axis, ground, name="우측 지반", offset=2,
+                          start_station=1010, end_station=1090)
+assert isclose(eg.elevation_at(1050), 104.2)
+```
+
+직선 구간에서는 TIN 변을 통과하는 측점마다 표고를 계산해 지형의 구배 변화를 보존합니다. 원곡선·완화곡선에서는 삼각망 교점과 최대 `interval` 간격(기본 10m)의 표고를 측점 사이에서 선형 보간합니다. 곡선에서 더 촘촘한 종단이 필요하면 이 간격을 줄입니다.
+
+요청 구간이 지표면 밖이나 TIN 구멍을 지나거나 벽에서 표고가 뛰면 오류에 원시 측점이 표시됩니다. 접선 방향이 꺾이는 PI에서 횡거 경로가 끊어지면 PI 전후를 각각 추출할 수 있습니다. 생성 결과는 정적 종단이며, 선형이나 지표면을 편집한 뒤에는 새 객체를 전달해 다시 추출합니다.
+
+## 계획 종단의 PVI 일괄 입력
+
+`Profile.from_pvis()`는 PVI 사이의 구배를 계산하고, 각 곡선의 시작점(VPC)과 끝점(VPT)에 맞춰 접선을 연결합니다. 세 번째 값으로 대칭 포물선의 전체 길이 또는 비대칭 포물선의 `(진입 길이, 진출 길이)`를 전달합니다. 곡선이 없는 점에서는 세 번째 값을 생략하거나 `None`을 사용합니다.
+
+```python
+from myalignment.profile import Profile
+
+design = Profile.from_pvis([
+    (0, 100),
+    (100, 104, 60),
+    (200, 99, (20, 30)),
+    (300, 102),
+], name="Design")
+assert abs(design.elevation_at(100) - 103.325) < 1e-9
+```
+
+곡선 제원을 넣은 행의 표고는 두 접선이 만나는 PVI 표고입니다. 따라서 같은 측점에서 계산한 실제 종곡선 표고와 다를 수 있습니다. 첫 점과 끝 점에는 곡선을 지정할 수 없으며, 인접 종곡선은 서로 접할 수 있습니다. 곡선이 인접 PVI를 넘거나 서로 겹치면 입력 오류가 발생합니다.
+
+CSV에서 계획 종단을 읽을 때는 `Profile.from_csv("design.csv", curve_length_column="L")`을 사용합니다. 비대칭 곡선 열은 `length_in_column`과 `length_out_column`을 함께 지정합니다. 두 형식을 섞을 때는 행마다 전체 길이 또는 진입·진출 길이 한 쌍을 입력하며, 곡선이 없는 행은 길이 열을 비워 둡니다. 전체 길이 열의 `0`도 곡선이 없는 점으로 처리합니다. 기존 빌더에는 `ProfileBuilder.add_pvis()`로 추가할 수 있습니다.
+
 ## 접선과 수직곡선
 
 다음 예제는 접선–대칭 포물선–접선으로 구성됩니다. STA 150의 PVI 표고는 102m이며, 포물선의 같은 측점에서 표고는 101.7m입니다.
@@ -27,6 +90,8 @@ assert isclose(design.grade_at(150), 0, abs_tol=1e-9)
 ```
 
 `add_asymmetric_parabola()`에는 `curve_length` 대신 `length_in`과 `length_out`을 전달합니다. 종단 범위 밖의 `elevation_at()`과 `grade_at()`은 오류를 반환합니다. 완성한 모델은 `AlignmentBuilder.with_profile()`로 선형에 붙입니다.
+
+빌더는 측점·표고·종곡선 제원에 유한한 수를 요구합니다. 같은 측점에 서로 다른 두 표고를 지정하면 오류가 발생합니다. 시점과 종점의 측점·표고가 각각 같은 점 접선은 구배 0을 반환합니다.
 
 ## 밴드와 레이블
 

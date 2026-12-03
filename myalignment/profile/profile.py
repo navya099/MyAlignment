@@ -1,9 +1,13 @@
 # profile/profile.py
 from __future__ import annotations
+from collections.abc import Iterable
+import csv
 from dataclasses import dataclass, field, replace
 import math
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Self
 
+from myalignment.profile._input import ProfilePoint, ProfilePVI, _point_tangents, _pvi_entities
 from myalignment.profile.label_set import ProfileLabelSet
 from myalignment.profile.label_style import ProfileLabelStyle
 from myalignment.profile.label_type import ProfileLabelType
@@ -17,8 +21,9 @@ from myalignment.profile.profiletype import ProfileType
 from myalignment.profile.station_mapped_entity import StationMappedProfileEntity
 
 if TYPE_CHECKING:
+    from myalignment.alignment.alignment import Alignment
+    from myalignment.surface.tin_surface import TinSurface
     from myalignment.alignment.station_map import StationMap
-
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +41,83 @@ class Profile:
     entities: ProfileEntityCollection = field(default_factory=ProfileEntityCollection)
 
     label_set: ProfileLabelSet = field(default_factory=ProfileLabelSet.standard, kw_only=True)
+
+    @classmethod
+    def from_points(
+        cls, points: Iterable[ProfilePoint], *, name: str = "Profile1",
+        profile_type: ProfileType = ProfileType.EG,
+    ) -> Self:
+        """오름차순 (원시 측점, 표고) 행을 접선으로 연결한다."""
+        entities = ProfileEntityCollection(tuple(_point_tangents(points)))
+        return cls(name=name, profile_type=profile_type, entities=entities)
+
+    @classmethod
+    def from_surface(
+        cls, alignment: Alignment, surface: TinSurface, *, name: str = "EG",
+        start_station: float | None = None, end_station: float | None = None,
+        offset: float = 0.0, interval: float = 10.0,
+    ) -> Self:
+        """현재 TIN에서 연속된 EG 종단을 추출한다. 측점은 원시 측점, 양의 횡거는 오른쪽이다.
+
+        직선에서는 삼각망 변 교점의 표고를 연결한다. 곡선에서는 교점과 최대 interval(m)
+        간격의 실측 선형 좌표에서 표고를 구한 뒤 측점 사이를 선형 보간한다.
+        지정 범위에 TIN 공백 또는 불연속이 있으면 해당 측점과 함께 ValueError를 발생시킨다.
+        """
+        from myalignment.profile._surface import surface_profile_points
+
+        points = surface_profile_points(alignment, surface, start_station, end_station, offset, interval)
+        return cls.from_points(points, name=name, profile_type=ProfileType.EG)
+
+    @classmethod
+    def from_pvis(
+        cls, pvis: Iterable[ProfilePVI], *, name: str = "Profile1", profile_type: ProfileType = ProfileType.FG,
+    ) -> Self:
+        """PVI 측점·표고와 선택한 포물선 길이로 접선과 종곡선을 생성한다."""
+        entities = ProfileEntityCollection(tuple(_pvi_entities(pvis)))
+        return cls(name=name, profile_type=profile_type, entities=entities)
+
+    @classmethod
+    def from_csv(
+        cls, path: str | Path, *, name: str = "Profile1", profile_type: ProfileType | None = None,
+        station_column: str = "station", elevation_column: str = "elevation",
+        curve_length_column: str | None = None, length_in_column: str | None = None,
+        length_out_column: str | None = None,
+        delimiter: str = ",", encoding: str = "utf-8-sig",
+    ) -> Self:
+        """측점·표고 열과 선택한 종곡선 길이 열을 읽는다."""
+        if (length_in_column is None) != (length_out_column is None):
+            raise ValueError("length_in_column and length_out_column must be set together")
+        curve_columns = tuple(
+            column for column in (curve_length_column, length_in_column, length_out_column) if column is not None
+        )
+        columns = (station_column, elevation_column, *curve_columns)
+        if not all(columns) or len(set(columns)) != len(columns):
+            raise ValueError("CSV column names must be distinct and nonempty")
+        with Path(path).open(encoding=encoding, newline="") as stream:
+            reader = csv.DictReader(stream, delimiter=delimiter)
+            header = reader.fieldnames or []
+            for column in columns:
+                if header.count(column) != 1:
+                    raise ValueError(f"CSV must contain exactly one {column!r} column")
+            if curve_columns:
+                def pvis():
+                    for index, row in enumerate(reader, start=1):
+                        total = (row[curve_length_column] or "").strip() if curve_length_column is not None else ""
+                        left = (row[length_in_column] or "").strip() if length_in_column is not None else ""
+                        right = (row[length_out_column] or "").strip() if length_out_column is not None else ""
+                        if left or right:
+                            if total or not (left and right):
+                                raise ValueError(f"Profile row {index}: specify a total length or both curve lengths")
+                            spec = (left, right)
+                        else:
+                            spec = total or None
+                        yield row[station_column], row[elevation_column], spec
+
+                return cls.from_pvis(pvis(), name=name, profile_type=profile_type or ProfileType.FG)
+            return cls.from_points(
+                ((row[station_column], row[elevation_column]) for row in reader),
+                name=name, profile_type=profile_type or ProfileType.EG,
+            )
 
     def with_label_set(self, label_set: ProfileLabelSet) -> "Profile":
         return replace(self, label_set=label_set)
@@ -156,6 +238,16 @@ class ProfileBuilder:
                 end_elevation=end_elevation,
             )
         )
+        return self
+
+    def add_points(self, points: Iterable[ProfilePoint]) -> Self:
+        """오름차순 (원시 측점, 표고) 행을 일괄 접선으로 추가한다."""
+        self._entities.extend(_point_tangents(points))
+        return self
+
+    def add_pvis(self, pvis: Iterable[ProfilePVI]) -> Self:
+        """PVI 목록의 접선과 종곡선을 기존 빌더에 추가한다."""
+        self._entities.extend(_pvi_entities(pvis))
         return self
 
     def add_symmetric_parabola(

@@ -120,8 +120,11 @@ def _unique_faces(faces, overhang_correction):
     return unique.values()
 
 
-def _build_surface(name: str, faces, spec: LinkSurfaceSpec) -> TinSurface:
-    unique = _unique_faces(faces, spec.overhang_correction)
+def _build_surface(
+    name: str, faces, *, use_boundary: bool, overhang_correction: bool = False,
+    outer_boundary_name: str | None = None,
+) -> TinSurface:
+    unique = _unique_faces(faces, overhang_correction)
     if not unique:
         raise ValueError(f"{name}: selected links do not form a TIN")
     polygons = [Polygon(tuple(map(_xy, face))) for face in unique]
@@ -143,12 +146,14 @@ def _build_surface(name: str, faces, spec: LinkSurfaceSpec) -> TinSurface:
         triangles.append(Triangle(*sorted(face_indices)))
 
     boundaries = []
-    if spec.use_boundary:
+    if use_boundary:
         parts = (footprint,) if footprint.geom_type == "Polygon" else footprint.geoms
         for index, polygon in enumerate(parts, 1):
+            single_outer = len(parts) == 1 and outer_boundary_name is not None
             boundaries.append(Boundary.from_coords(
-                list(polygon.exterior.coords)[:-1], f"{name}_boundary_{index}",
-                BoundaryType.SHOW,
+                list(polygon.exterior.coords)[:-1],
+                outer_boundary_name if single_outer else f"{name}_boundary_{index}",
+                BoundaryType.OUTER if single_outer else BoundaryType.SHOW,
             ))
             for hole_index, hole in enumerate(polygon.interiors, 1):
                 boundaries.append(Boundary.from_coords(
@@ -180,12 +185,17 @@ class MultiLinkSurfaceBuilder:
 
         codes = spec.get_all_codes()
         faces = _collect_faces(corridor, alignments, profiles, frozenset(codes or tuple(LinkCode)), spec.sample_frequency)
+
+        def build_surface(name, selected_faces):
+            return _build_surface(name, selected_faces, use_boundary=spec.use_boundary,
+                                  overhang_correction=spec.overhang_correction)
+
         if mode is SurfaceExtractionMode.ALL_LINKS:
             return [
-                LinkSurfaceResult(_build_surface(f"{spec.name}_{code.value}", faces[code], spec), code, (code,), spec.color)
+                LinkSurfaceResult(build_surface(f"{spec.name}_{code.value}", faces[code]), code, (code,), spec.color)
                 for code in (codes or tuple(LinkCode)) if faces.get(code)
             ]
-        surface = _build_surface(spec.name, (face for code in codes for face in faces.get(code, ())), spec)
+        surface = build_surface(spec.name, (face for code in codes for face in faces.get(code, ())))
         return LinkSurfaceResult(surface, spec.link_code if mode is SurfaceExtractionMode.SINGLE_LINK else None,
                                  codes, spec.color)
 

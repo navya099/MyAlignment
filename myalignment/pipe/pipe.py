@@ -26,13 +26,14 @@ class Pipe:
     surface_name: str = ""
     start_surface_elevation: float | None = None
     end_surface_elevation: float | None = None
+    min_cover: float | None = None
 
     def __post_init__(self):
         if not all(math.isfinite(value) for value in (self.start_invert, self.end_invert)):
             raise ValueError("pipe inverts must be finite")
-        for value in (self.start_surface_elevation, self.end_surface_elevation):
+        for value in (self.start_surface_elevation, self.end_surface_elevation, self.min_cover):
             if value is not None and not math.isfinite(value):
-                raise ValueError("pipe elevations must be finite")
+                raise ValueError("pipe elevations and cover must be finite")
         for point in (self.start_point, self.end_point):
             if point is not None and not (math.isfinite(point.x) and math.isfinite(point.y)):
                 raise ValueError("pipe coordinates must be finite")

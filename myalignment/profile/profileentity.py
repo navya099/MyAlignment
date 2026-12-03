@@ -27,6 +27,8 @@ class ProfileEntity(ABC):
     end_elevation: float = 0.0
 
     def __post_init__(self):
+        if not all(math.isfinite(x) for x in (self.start_station, self.end_station, self.length)):
+            raise ValueError("종단 측점과 길이는 유한해야 합니다.")
         if self.end_station < self.start_station:
             raise ValueError(
                 f"end_station({self.end_station}) < "
@@ -35,6 +37,8 @@ class ProfileEntity(ABC):
         if not (math.isfinite(self.start_elevation)
                 and math.isfinite(self.end_elevation)):
             raise ValueError("표고가 유한하지 않음")
+        if self.start_station == self.end_station and self.start_elevation != self.end_elevation:
+            raise ValueError("같은 측점에서 두 표고를 정의할 수 없습니다.")
 
     # ---- 필수 속성 ----
     @property

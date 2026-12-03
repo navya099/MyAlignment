@@ -17,7 +17,9 @@ from myalignment.render.primitives import PrimitiveType
 from myalignment.render.primitives_3d import PrimitiveType3D
 from myalignment.render.profile_view_renderer import ProfileViewRenderer
 from myalignment.render.scene import Scene
+from myalignment.surface.tin_point import TinPoint
 from myalignment.surface.tin_surface import TinSurface
+from myalignment.surface.triangle import Triangle
 
 
 def _ground(end=30, *, name="Ground"):
@@ -93,6 +95,53 @@ def test_cover_uses_outer_crown_on_both_ends_and_checks_tin_limits():
     assert "end surface elevation is unavailable" in " ".join(PipeNetworkValidator.validate(missing))
     unnamed = _network_builder().with_surface(TinSurface(name="")).build()
     assert unnamed.min_cover is None and not PipeNetworkValidator.is_valid(unnamed)
+
+
+def test_gravity_cover_checks_valley_between_endpoints_on_sloping_box_pipe():
+    ground = TinSurface.from_points([
+        (x, y, z) for x, z in ((0, 12), (3, 10.8), (10, 12)) for y in (-2, 2)
+    ])
+    part = PipePart(shape=PipeShape.RECTANGULAR, diameter_mm=600, width_mm=1800, wall_thickness_mm=75)
+    network = (
+        PipeNetworkBuilder()
+        .add_null_structure("A", Point2d(0, 0), invert_elevation=10)
+        .add_null_structure("B", Point2d(10, 0), invert_elevation=9.5)
+        .add_pipe("Box", "A", "B", part=part)
+        .with_surface(ground).build()
+    )
+    pipe = network.pipes[0]
+    assert pipe.cover_start == pytest.approx(1.325)
+    assert pipe.cover_end == pytest.approx(1.825)
+    assert pipe.min_cover == pytest.approx(10.8 - (9.85 + 0.6 + 0.075))
+    assert network.min_cover == pipe.min_cover
+    assert any("minimum cover 0.275 m" in error for error in PipeNetworkValidator.validate(network))
+    assert PipeNetworkValidator.is_valid(network, surface=_ground())
+
+
+def test_gravity_cover_detects_internal_tin_gap_and_aggregates_fully_covered_pipes():
+    points = tuple(TinPoint(x, y, 15) for x in (0, 7, 13, 20) for y in (-1, 1))
+    surface = TinSurface(points=points, triangles=(
+        Triangle(0, 1, 2), Triangle(1, 2, 3), Triangle(4, 5, 6), Triangle(5, 6, 7),
+    ))
+    network = (
+        PipeNetworkBuilder()
+        .add_null_structure("A", Point2d(0, 0), invert_elevation=10)
+        .add_null_structure("B", Point2d(20, 0), invert_elevation=9)
+        .add_pipe("Across gap", "A", "B").with_surface(surface).build()
+    )
+    pipe = network.pipes[0]
+    assert pipe.cover_start == pytest.approx(4.5)
+    assert pipe.cover_end == pytest.approx(5.5)
+    assert pipe.min_cover is None and network.min_cover is None
+    assert any("surface coverage is incomplete" in error for error in PipeNetworkValidator.validate(network))
+
+    partial = network.with_cover_from(_ground(10))
+    assert partial.pipes[0].cover_end is None and partial.min_cover is None
+    assert not PipeNetworkValidator.is_valid(partial)
+    multiple = _network_builder().with_surface(_ground(15)).build()
+    assert multiple.pipes[0].min_cover == pytest.approx(1.5)
+    assert multiple.pipes[1].min_cover is None
+    assert multiple.min_cover == multiple.pipes[0].min_cover
 
 
 def test_builder_rejects_invalid_connections_and_incremental_pipe_normalizes_endpoints():

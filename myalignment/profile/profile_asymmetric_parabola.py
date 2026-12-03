@@ -18,7 +18,7 @@ class ProfileAsymmetricParabola(ProfileEntity):
     - VPT: (PVI_station + L_out, PVI_elev + G2·L_out), 구배 G2
     - PVI station에서 포물선 표고 = PVI_elev + k,
       k = (G2-G1)·L_in·L_out/(2·L_total)
-    - PVI station에서 포물선 구배 = (G1·L_out + G2·L_in)/L_total
+    - PVI station에서 포물선 구배 = (G1·L_in + G2·L_out)/L_total
     """
     entity_type: ProfileEntityType = ProfileEntityType.ParabolaAsymmetric
     _pvi_station: float = 0.0
@@ -29,8 +29,15 @@ class ProfileAsymmetricParabola(ProfileEntity):
     _length_out: float = 0.0
 
     def __post_init__(self):
+        ProfileEntity.__post_init__(self)
+        if not all(math.isfinite(x) for x in (
+            self._pvi_station, self._pvi_elevation, self._grade_in, self._grade_out, self._length_in, self._length_out,
+        )):
+            raise ValueError("PVI, 구배와 종곡선 길이는 유한해야 합니다.")
         if self._length_in <= 0 or self._length_out <= 0:
             raise ValueError("length_in/out > 0 필요")
+        if not self.start_station < self._pvi_station < self.end_station:
+            raise ValueError("PVI는 서로 다른 곡선 시작·종료 측점 사이에 있어야 합니다.")
         if abs(self._grade_out - self._grade_in) < 1e-12:
             raise ValueError("grade_in == grade_out (포물선 불가)")
 
