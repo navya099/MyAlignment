@@ -1,13 +1,13 @@
 # profile/profile.py
 from __future__ import annotations
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 import csv
 from dataclasses import dataclass, field, replace
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
-from myalignment.profile._input import ProfilePoint, ProfilePVI, _point_tangents, _pvi_entities
+from myalignment.profile._input import ProfilePoint, ProfilePVI, _point_tangents, _pvi_entities, _same_station
 from myalignment.profile.label_set import ProfileLabelSet
 from myalignment.profile.label_style import ProfileLabelStyle
 from myalignment.profile.label_type import ProfileLabelType
@@ -22,8 +22,41 @@ from myalignment.profile.station_mapped_entity import StationMappedProfileEntity
 
 if TYPE_CHECKING:
     from myalignment.alignment.alignment import Alignment
+    from myalignment.enitity.entity_collection import AlignmentEntityCollection
     from myalignment.surface.tin_surface import TinSurface
     from myalignment.alignment.station_map import StationMap
+
+
+@dataclass(frozen=True, slots=True)
+class _SurfaceSource:
+    surface: TinSurface
+    start_station: float | None
+    end_station: float | None
+    offset: float
+    interval: float
+    sampled_geometry: AlignmentEntityCollection | None = field(default=None, repr=False, compare=False)
+
+    def points(self, alignment: Alignment) -> Iterable[ProfilePoint]:
+        from myalignment.profile._surface import surface_profile_points
+
+        return surface_profile_points(
+            alignment, self.surface, self.start_station, self.end_station, self.offset, self.interval,
+        )
+
+    def for_alignment(self, alignment: Alignment) -> Self:
+        # Reverse and station mapping can round an explicit endpoint outside the new range.
+        start, end = self.start_station, self.end_station
+        if start is not None and start < alignment.start_station and _same_station(start, alignment.start_station):
+            start = alignment.start_station
+        if end is not None and end > alignment.end_station and _same_station(end, alignment.end_station):
+            end = alignment.end_station
+        return replace(self, start_station=start, end_station=end, sampled_geometry=alignment.entities)
+
+    def mapped(self, forward: Callable[[float], float], *, reverse: bool = False) -> Self:
+        start = None if self.start_station is None else forward(self.start_station)
+        end = None if self.end_station is None else forward(self.end_station)
+        return replace(self, start_station=end if reverse else start, end_station=start if reverse else end,
+                       offset=-self.offset if reverse else self.offset, sampled_geometry=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +74,12 @@ class Profile:
     entities: ProfileEntityCollection = field(default_factory=ProfileEntityCollection)
 
     label_set: ProfileLabelSet = field(default_factory=ProfileLabelSet.standard, kw_only=True)
+    _surface_source: _SurfaceSource | None = field(default=None, kw_only=True, repr=False)
+
+    @property
+    def is_dynamic(self) -> bool:
+        """선형과 원본 TIN에 연결된 현황 종단인지 반환한다."""
+        return self._surface_source is not None
 
     @classmethod
     def from_points(
@@ -55,18 +94,28 @@ class Profile:
     def from_surface(
         cls, alignment: Alignment, surface: TinSurface, *, name: str = "EG",
         start_station: float | None = None, end_station: float | None = None,
-        offset: float = 0.0, interval: float = 10.0,
+        offset: float = 0.0, interval: float = 10.0, dynamic: bool = False,
     ) -> Self:
         """현재 TIN에서 연속된 EG 종단을 추출한다. 측점은 원시 측점, 양의 횡거는 오른쪽이다.
 
         직선에서는 삼각망 변 교점의 표고를 연결한다. 곡선에서는 교점과 최대 interval(m)
         간격의 실측 선형 좌표에서 표고를 구한 뒤 측점 사이를 선형 보간한다.
         지정 범위에 TIN 공백 또는 불연속이 있으면 해당 측점과 함께 ValueError를 발생시킨다.
+        dynamic=True이면 원본과 추출 조건을 보존하여 선형에 붙인 뒤 자동 갱신한다.
         """
-        from myalignment.profile._surface import surface_profile_points
+        if dynamic and (not name.strip() or not surface.name.strip()):
+            raise ValueError("Dynamic profiles require a named profile and surface")
+        source = _SurfaceSource(surface, start_station, end_station, offset, interval, alignment.entities)
+        profile = cls.from_points(source.points(alignment), name=name, profile_type=ProfileType.EG)
+        return replace(profile, _surface_source=source) if dynamic else profile
 
-        points = surface_profile_points(alignment, surface, start_station, end_station, offset, interval)
-        return cls.from_points(points, name=name, profile_type=ProfileType.EG)
+    def _on_alignment(self, alignment: Alignment) -> Self:
+        source = self._surface_source
+        if source is None or source.sampled_geometry is alignment.entities:
+            return self
+        source = source.for_alignment(alignment)
+        entities = ProfileEntityCollection(tuple(_point_tangents(source.points(alignment))))
+        return replace(self, entities=entities, _surface_source=source)
 
     @classmethod
     def from_pvis(
@@ -186,10 +235,13 @@ class Profile:
 
     # ---- 불변 변환 ----
     def reversed(self) -> "Profile":
-        """전체 길이 기준으로 뒤집힌 새 프로파일."""
-        return self._reversed_about(self.start_station + self.end_station)
+        """종단 단독 반전은 현재 표고를 뒤집은 정적 종단을 반환한다."""
+        return replace(self, _surface_source=None)._reversed_about(self.start_station + self.end_station)
 
     def _reversed_about(self, station_sum: float) -> "Profile":
+        if self._surface_source is not None:
+            source = self._surface_source.mapped(lambda s: station_sum - s, reverse=True)
+            return replace(self, _surface_source=source)
         return replace(
             self,
             entities=ProfileEntityCollection(
@@ -200,12 +252,15 @@ class Profile:
         )
 
     def _map_stations(self, stations: "StationMap") -> "Profile":
+        if self._surface_source is not None:
+            return replace(self, _surface_source=self._surface_source.mapped(stations.forward))
         return self.with_entities(ProfileEntityCollection(tuple(
             StationMappedProfileEntity.from_entity(entity, stations) for entity in self.entities
         )))
 
     def with_entities(self, entities: ProfileEntityCollection) -> "Profile":
-        return replace(self, entities=entities)
+        """종단 요소를 직접 지정한 정적 종단을 반환한다."""
+        return replace(self, entities=entities, _surface_source=None)
 
 
 # ================================================================

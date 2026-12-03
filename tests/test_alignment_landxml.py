@@ -1,0 +1,159 @@
+from itertools import pairwise
+import math
+import xml.etree.ElementTree as ET
+
+import pytest
+
+from myalignment.alignment import Alignment
+from myalignment.alignment.station_equation_type import StationEquationType
+from myalignment.enitity.spiral_entity import SpiralEntity
+from myalignment.profile import Profile, ProfileType
+
+
+NS = "http://www.landxml.org/schema/LandXML-1.2"
+TAGS = {"": NS}
+
+
+def _document(path, alignments, units='<Metric linearUnit="meter"/>'):
+    path.write_text(
+        f'<LandXML xmlns="{NS}" version="1.2"><Units>{units}</Units>'
+        f'<Alignments>{alignments}</Alignments></LandXML>', encoding="utf-8",
+    )
+    return path
+
+
+def test_reads_metric_rounding_and_us_survey_units_with_station_equations(tmp_path):
+    path = _document(tmp_path / "field.xml", """
+    <Alignment name="Road" length="1000" staStart="10000">
+      <CoordGeom><Line length="1000"><Start>100 200</Start><End>100 1200</End></Line></CoordGeom>
+      <Profile name="Road">
+        <ProfSurf name="Ground"><PntList2D>10000 33 11000 37</PntList2D></ProfSurf>
+        <ProfAlign name="Design">
+          <PVI>10000 30</PVI><ParaCurve length="100">10500 40</ParaCurve><PVI>10999.99999 35</PVI>
+        </ProfAlign>
+      </Profile>
+      <StaEquation staInternal="10300" staBack="10300" staAhead="10400" staIncrement="decreasing"/>
+      <StaEquation staInternal="10600" staBack="10100" staAhead="10500" staIncrement="increasing"/>
+    </Alignment>
+    """, '<Imperial linearUnit="USSurveyFoot"/>')
+    axis = Alignment.from_landxml(path)
+    factor = 1200 / 3937
+    xy = axis.point_at(10500 * factor)
+    assert (xy.x, xy.y) == pytest.approx((700 * factor, 100 * factor))
+    assert axis.raw_to_display_station(10400 * factor) == pytest.approx(10300 * factor)
+    assert axis.raw_to_display_station(10700 * factor) == pytest.approx(10600 * factor)
+    assert axis.fg_profile.end_station == axis.end_station
+    assert axis.fg_profile.elevation_at(10500 * factor) == pytest.approx(39.625 * factor)
+    assert axis.eg_profile.elevation_at(10500 * factor) == pytest.approx(35 * factor)
+
+    output = tmp_path / "written.xml"
+    axis.to_landxml(output)
+    root = ET.parse(output).getroot()
+    assert root.find("Units/Metric", TAGS).get("linearUnit") == "meter"
+    assert root.find(".//CoordGeom/Line/Start", TAGS).text == f"{100 * factor} {200 * factor}"
+    restored = Alignment.from_landxml(output)
+    assert tuple(restored.station_equations) == tuple(axis.station_equations)
+    assert restored.eg_profile.profile_type is ProfileType.EG
+
+
+def test_reads_and_writes_civil_japanese_cubic_spiral_with_recorded_stationing(tmp_path):
+    # Independent local cubic y=x³/60000, with 100 m longitude and 101 m reported station length.
+    x, y = 100.0, 100**3 / 60000
+    path = _document(tmp_path / "transition.xml", f"""
+    <Alignment name="Transition" length="101" staStart="1200">
+      <CoordGeom>
+        <Spiral length="101" spiType="japaneseCubic" rot="ccw" radiusStart="INF"
+                radiusEnd="100" totalX="{x}" totalY="{y}">
+          <Start>500 1000</Start><End>{500 + y} 1100</End>
+        </Spiral>
+      </CoordGeom>
+    </Alignment>
+    """)
+    axis = Alignment.from_landxml(path)
+    spiral = axis.entities[0]
+    assert isinstance(spiral, SpiralEntity)
+    xy = spiral.point_at(1250.5)
+    dx, dy = xy.x - 1000, xy.y - 500
+    assert dy == pytest.approx(dx**3 / 60000)
+    assert spiral.end_station == 1301
+    assert spiral.end_azimuth == pytest.approx(math.atan(3 * y / x))
+    reversed_axis = axis.reversed_alignment()
+    output = tmp_path / "reversed.xml"
+    reversed_axis.to_landxml(output)
+    restored = Alignment.from_landxml(output)
+    assert restored.entities[0].geometry.is_reversed
+    assert restored.point_at(1250.5).distance_to(xy) < 1e-9
+
+
+def test_major_arc_and_planned_profiles_round_trip(tmp_path):
+    radius, length = 10, 15 * math.pi
+    path = _document(tmp_path / "major.xml", f"""
+        <Alignment name="Major" length="{length}" staStart="0">
+          <CoordGeom><Curve rot="ccw" radius="{radius}" length="{length}">
+            <Start>0 10</Start><Center>0 0</Center><End>-10 0</End>
+          </Curve></CoordGeom>
+        </Alignment>
+    """)
+    axis = Alignment.from_landxml(path)
+    ground = Profile.from_points([(0, 8), (20, 6), (length, 9)], name="Ground")
+    design = Profile.from_pvis([(0, 10), (12, 11, 8), (30, 9, (5, 6)), (length, 10)], name="Design")
+    with axis.modify() as tx:
+        tx.update_profile(ground)
+        tx.update_profile(design)
+    path = tmp_path / "round-trip.xml"
+    tx.result.to_landxml(path)
+    result = Alignment.from_landxml(path)
+    assert result.length == pytest.approx(length)
+    assert result.point_at(math.pi * 10).x == pytest.approx(-10)
+    for a, b in zip(design.entities, result.fg_profile.entities, strict=True):
+        assert type(a) is type(b)
+        assert a.start_station == pytest.approx(b.start_station)
+        assert a.end_elevation == pytest.approx(b.end_elevation)
+
+
+def test_reads_clothoids_written_from_a_native_alignment(tmp_path):
+    axis = Alignment.from_pi_coords(
+        [(0, 0), (100, 0), (120, 100)], radii=[None, 35, None], entry_lengths=[0, 12, 0],
+    )
+    path = tmp_path / "axis.xml"
+    axis.to_landxml(path)
+    restored = Alignment.from_landxml(path)
+    for a, b in zip(axis, restored, strict=True):
+        assert a.end_coord.distance_to(b.end_coord) < 1e-8
+    for a, b in pairwise(restored):
+        assert math.remainder(a.end_azimuth - b.start_azimuth, math.tau) == pytest.approx(0, abs=1e-9)
+
+
+def test_reads_clothoid_with_a_nontrivial_deflection_angle(tmp_path):
+    length, radius = 100, 75
+    theta = length / (2 * radius)
+    # Analytically integrate the cosine and sine series over the normalized station.
+    x = length * sum((-1)**k * theta**(2*k) / (math.factorial(2*k) * (4*k+1)) for k in range(12))
+    y = length * sum((-1)**k * theta**(2*k+1) / (math.factorial(2*k+1) * (4*k+3)) for k in range(12))
+    path = _document(tmp_path / "clothoid.xml", f"""
+        <Alignment name="Transition" length="{length}" staStart="0">
+          <CoordGeom>
+            <Spiral length="{length}" spiType="clothoid" rot="ccw" radiusStart="INF" radiusEnd="{radius}">
+              <Start>0 0</Start><End>{y} {x}</End>
+            </Spiral>
+          </CoordGeom>
+        </Alignment>
+    """)
+    axis = Alignment.from_landxml(path)
+    assert axis.tangent_at(length / 2) == pytest.approx(theta / 4)
+    assert axis.tangent_at(length) == pytest.approx(theta)
+    axis.to_landxml(path)
+    assert Alignment.from_landxml(path).point_at(length / 2).distance_to(axis.point_at(length / 2)) < 1e-9
+
+
+def test_name_selection_and_geometry_validation(tmp_path):
+    item = """<Alignment name="A" length="10" staStart="0">
+        <CoordGeom><Line length="10"><Start>0 0</Start><End>0 10</End></Line></CoordGeom>
+      </Alignment>"""
+    path = _document(tmp_path / "selection.xml", item + item.replace('name="A"', 'name="B"'))
+    with pytest.raises(ValueError, match="Specify alignment_name"):
+        Alignment.from_landxml(path)
+    assert Alignment.from_landxml(path, alignment_name="B").name == "B"
+    _document(path, item.replace("<End>0 10</End>", "<End>0 8</End>"))
+    with pytest.raises(ValueError, match="Line length disagrees"):
+        Alignment.from_landxml(path)

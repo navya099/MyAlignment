@@ -4,10 +4,45 @@ from dataclasses import dataclass, field, replace
 import math
 
 from cadgeom import Point2d
+from numpy.polynomial.legendre import leggauss
 from myalignment.core.projection_result import ProjectionResult
 from myalignment.enum.spiraltype import SpiralType
 from myalignment.geometry.geometry_base import Geometry
 from myalignment.utils import CurveDirection
+
+_QUADRATURE = tuple((float((x + 1) / 2), float(w / 2)) for x, w in zip(*leggauss(12)))
+
+
+@dataclass(frozen=True, slots=True)
+class _SurveyCubic:
+    """Japanese cubic determined by its coordinates in the tangent frame."""
+
+    x: float
+    y: float
+    _length_ratio: float = field(init=False, repr=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "_length_ratio", self._length_at(1.0))
+
+    @property
+    def slope(self) -> float:
+        return 3 * self.y / self.x
+
+    def _length_at(self, fraction: float) -> float:
+        slope = self.slope * fraction**2
+        return fraction * sum(w * math.hypot(1, slope * t**2) for t, w in _QUADRATURE)
+
+    def fraction_at(self, station_fraction: float) -> float:
+        if station_fraction in (0, 1):
+            return station_fraction
+        target = station_fraction * self._length_ratio
+        f = station_fraction
+        for _ in range(10):
+            error = self._length_at(f) - target
+            if abs(error) <= 1e-14:
+                break
+            f -= error / math.hypot(1, self.slope * f**2)
+        return f
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +73,8 @@ class SpiralGeometry(Geometry):
     params: SpiralParams = None
     direction: CurveDirection = CurveDirection.NULL
     _offset: float = field(default=0.0, repr=False, kw_only=True)
+    _survey_cubic: _SurveyCubic | None = field(default=None, repr=False, kw_only=True)
+    _integrate_clothoid: bool = field(default=False, repr=False, kw_only=True)
 
     def __post_init__(self):
         if self.params is None:
@@ -174,8 +211,18 @@ class SpiralGeometry(Geometry):
         """로컬 (x, y). s는 완화곡선 시작 기준."""
         R = self.params.radius
         L = self.params.length
+        if self._survey_cubic is not None:
+            cubic = self._survey_cubic
+            fraction = cubic.fraction_at(s / L)
+            return cubic.x * fraction, cubic.y * fraction**3
 
         if stype in (SpiralType.Clothoid, SpiralType.OffsetClothoid):
+            if self._integrate_clothoid:
+                angle = s * s / (2 * R * L)
+                return (
+                    s * sum(weight * math.cos(angle * t**2) for t, weight in _QUADRATURE),
+                    s * sum(weight * math.sin(angle * t**2) for t, weight in _QUADRATURE),
+                )
             return self._clothoid_xy(s, R, L)
         if stype in (SpiralType.JapaneseCubic, SpiralType.OffsetJapaneseCubic):
             return self._japanese_cubic_xy(s, R, L)
@@ -219,8 +266,13 @@ class SpiralGeometry(Geometry):
         """로컬 접선각 (rad, 부호 없음)."""
         kind = self.spiral_type
         radius, length = self.params.radius, self.params.length
+        if self._survey_cubic is not None:
+            cubic = self._survey_cubic
+            return math.atan(cubic.slope * cubic.fraction_at(s / length)**2)
         if kind in (SpiralType.Clothoid, SpiralType.OffsetClothoid):
             angle = s * s / (2 * radius * length)
+            if self._integrate_clothoid:
+                return angle
             dx = 1 - angle ** 2 / 2 + angle ** 4 / 24
             dy = angle - angle ** 3 / 6
         elif kind in (SpiralType.JapaneseCubic, SpiralType.OffsetJapaneseCubic):

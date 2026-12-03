@@ -1,7 +1,8 @@
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 import math
-from typing import Iterator, Self
+from pathlib import Path
+from typing import TYPE_CHECKING, Iterator, Self
 
 from cadgeom import Point2d
 
@@ -28,6 +29,9 @@ from myalignment.quantity.takeoff import TakeoffResult, QuantityTakeoff
 from myalignment.structure.structurecollection import StructureCollection
 from myalignment.structure.struturetype import StructureType
 from myalignment.superelevation.collection import SuperelevationCollection
+
+if TYPE_CHECKING:
+    from myalignment.surface.tin_surface import TinSurface
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +76,32 @@ class Alignment:
     def __post_init__(self):
         object.__setattr__(self, "corridors", tuple(self.corridors))
         object.__setattr__(self, "station_offset_labels", tuple(self.station_offset_labels))
+        if not any(profile.is_dynamic for profile in self.profiles):
+            return
+
+        names = set()
+        duplicate_names = set()
+        sources = {}
+        for profile in self.profiles:
+            if profile.name in names:
+                duplicate_names.add(profile.name)
+            names.add(profile.name)
+            source = profile._surface_source
+            if source is not None:
+                surface = source.surface
+                existing = sources.setdefault(surface.name, surface)
+                if existing is not surface:
+                    raise ValueError(f"Multiple TIN objects named {surface.name!r}; use with_updated_surface()")
+        if any(profile.is_dynamic and profile.name in duplicate_names for profile in self.profiles):
+            raise ValueError("A dynamic profile name must be unique on its alignment")
+
+        profiles = tuple(profile._on_alignment(self) for profile in self.profiles)
+        changed = {new.name: new.name for old, new in zip(self.profiles, profiles) if old is not new}
+        object.__setattr__(self, "profiles", profiles)
+        if changed:
+            object.__setattr__(self, "corridors", tuple(
+                corridor._replace_profiles(self.name, changed) for corridor in self.corridors
+            ))
 
     @classmethod
     def from_pi_coords(
@@ -106,6 +136,19 @@ class Alignment:
             start_station=start_station, spiral_type=spiral_type, entry_lengths=entry, exit_lengths=exit_,
         )
         return cls(name=name, entities=entities, profiles=tuple(profiles))
+
+    @classmethod
+    def from_landxml(cls, path: str | Path, *, alignment_name: str | None = None) -> Self:
+        """LandXML 1.2에서 선형 하나와 연결된 종단을 읽는다."""
+        from myalignment.alignment._landxml import read_alignment
+
+        return read_alignment(path, alignment_name, cls)
+
+    def to_landxml(self, path: str | Path) -> None:
+        """선형 하나와 연결 종단을 미터 단위 LandXML 1.2 문서로 쓴다."""
+        from myalignment.alignment._landxml import write_alignment
+
+        write_alignment(self, path)
 
     def raw_to_display_station(self, raw_station: float) -> float:
         return self.station_equations.raw_to_display(raw_station)
@@ -314,6 +357,44 @@ class Alignment:
     # ================================================================
     # Profile 조회
     # ================================================================
+    def with_surface_profile(
+        self, surface: "TinSurface", *, name: str = "EG", start_station: float | None = None,
+        end_station: float | None = None, offset: float = 0.0, interval: float = 10.0,
+    ) -> Self:
+        """TIN과 추출 조건을 연결한 현황 종단을 이름으로 등록하거나 교체한다."""
+        existing = [profile for profile in self.profiles if profile.name == name]
+        if len(existing) > 1 or (existing and existing[0].profile_type is not ProfileType.EG):
+            raise ValueError(f"Expected a unique EG profile name: {name!r}")
+        profile = Profile.from_surface(
+            self, surface, name=name, start_station=start_station, end_station=end_station,
+            offset=offset, interval=interval, dynamic=True,
+        )
+        if existing:
+            profile = profile.with_label_set(existing[0].label_set)
+            profiles = tuple(profile if item is existing[0] else item for item in self.profiles)
+        else:
+            profiles = (*self.profiles, profile)
+        return replace(self, profiles=profiles, corridors=tuple(
+            corridor._replace_profiles(self.name, {name: name}) for corridor in self.corridors
+        ))
+
+    def with_updated_surface(self, surface: "TinSurface") -> Self:
+        """같은 이름의 TIN을 교체하고 이를 참조하는 모든 현황 종단을 다시 계산한다."""
+        profiles = []
+        matched = False
+        for profile in self.profiles:
+            source = profile._surface_source
+            if source is not None and source.surface.name == surface.name:
+                matched = True
+                if source.surface is not surface:
+                    profile = replace(profile, _surface_source=replace(source, surface=surface, sampled_geometry=None))
+            profiles.append(profile)
+        if not matched:
+            raise ValueError(f"No dynamic profile references surface {surface.name!r}")
+        if all(old is new for old, new in zip(self.profiles, profiles)):
+            return self
+        return replace(self, profiles=tuple(profiles))
+
     def profile_by_type(self, profile_type: ProfileType) -> Profile | None:
         """타입별 프로파일 조회."""
         for p in self.profiles:
