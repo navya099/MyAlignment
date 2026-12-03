@@ -40,7 +40,7 @@ class PipeNetworkBuilder:
         return self
 
     def with_surface(self, name: str | TinSurface) -> PipeNetworkBuilder:
-        """이름을 참조로 저장하거나 TIN에서 관 끝점 표고를 읽는다."""
+        """이름을 참조로 저장하거나 TIN에서 끝점 표고와 전체 관의 최소 토피를 구한다."""
         self._surface = None if isinstance(name, str) else name
         self._surface_name = name if isinstance(name, str) else name.name
         return self

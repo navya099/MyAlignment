@@ -2,6 +2,31 @@
 
 `TinSurface.from_points()`는 월드 좌표 `(x, y, z)`를 삼각망으로 만듭니다. 일정한 간격의 지형은 `TinSurfaceBuilder.add_grid()`로 생성할 수 있습니다. 평면 면적과 3D 표면적은 각각 `area_2d`와 `area_3d`로 조회합니다.
 
+## LandXML 지표면 교환
+
+LandXML 1.2의 `Surfaces/Surface/Definition`에 저장된 점과 삼각면을 가져옵니다. 파일에 지표면이 여러 개면 `surface_name`으로 선택합니다. 지표면을 내보낼 때는 경계와 브레이크라인을 적용한 현재 삼각망을 기록합니다.
+
+```python
+from math import isclose
+from pathlib import Path
+
+from myalignment.alignment import Alignment
+from myalignment.profile import Profile
+from myalignment.surface import TinSurface
+
+path = Path("terrain.xml")
+survey = TinSurface.from_points([(100, 200, 10), (120, 200, 14), (100, 220, 10)], name="원지형")
+survey.to_landxml(path)
+terrain = TinSurface.from_landxml(path, surface_name="원지형")
+axis = Alignment.from_pi_coords([(101, 201), (111, 201)], start_station=500)
+eg = Profile.from_surface(axis, terrain)
+assert isclose(eg.elevation_at(505), 11.2)
+```
+
+LandXML의 좌표 순서는 북좌표·동좌표·표고입니다. 읽을 때 미터, 국제 피트(`foot`), 미국 측량 피트(`USSurveyFoot`)를 내부 미터 단위로 맞추고 쓸 때는 미터로 저장합니다. 좌표계 재투영은 별도 작업입니다. 파일에 지정된 삼각형 연결과 빈 영역을 보존합니다. `i="1"`인 숨김 면과 활성 면에서 사용하지 않는 정점은 가져올 지형의 범위와 표고에서 제외됩니다. 점만 있는 파일은 활성 삼각면이 필요하다는 오류를 반환합니다.
+
+교환 대상은 한 지표면의 완성된 기하입니다. 브레이크라인·경계의 편집 이력, 좌표계 메타데이터, 같은 문서의 선형·종단과 같은 다른 객체는 출력 대상에서 제외됩니다. `to_landxml()`은 지정한 경로에 새 문서를 쓰므로 원본의 다른 객체를 보존하려면 별도 출력 경로를 사용하세요.
+
 ## 경계와 브레이크라인
 
 | 경계 유형 | 적용 방식 |

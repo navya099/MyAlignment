@@ -17,7 +17,6 @@ from myalignment.surface.triangle import Triangle
 
 if TYPE_CHECKING:
     from myalignment.alignment.alignment import Alignment
-    from myalignment.assembly.point import AssemblyPoint
     from myalignment.corridor.corridor import Corridor
     from myalignment.corridor.region import CorridorRegion
     from myalignment.profile.profile import Profile
@@ -70,6 +69,20 @@ class CorridorSurfaceBuilder:
         종단 이름이 없는 기준선의 표고는 0이다. 종단 이름이 있으면
         기준선의 선형에서 먼저 찾고 profiles에서 보완한다.
         """
+        name = spec.name or f"{corridor.name}_{spec.code.value}"
+        if spec.point_code is not None:
+            point_codes = (spec.point_code,)
+        elif spec.code is CorridorSurfaceCode.RAIL_TOP and spec.link_code is None:
+            point_codes = (PointCode.LEFT_RAIL, PointCode.RIGHT_RAIL)
+        else:
+            from myalignment.corridor.multi_link_surface_builder import _build_surface, _collect_faces
+
+            codes = (spec.link_code,) if spec.link_code is not None else _LINK_CODES[spec.code]
+            faces = _collect_faces(corridor, alignments, profiles, frozenset(codes), spec.sample_frequency)
+            selected_faces = (face for code in codes for face in faces.get(code, ()))
+            outer_name = f"{corridor.regions[0].name}_boundary" if len(corridor.regions) == 1 else None
+            return _build_surface(name, selected_faces, use_boundary=spec.use_boundary, outer_boundary_name=outer_name)
+
         use_region_mesh = spec.use_boundary or len(corridor.baselines) > 1
         points: dict[tuple[float, float], TinPoint] = {}
         boundaries: list[Boundary] = []
@@ -88,7 +101,8 @@ class CorridorSurfaceBuilder:
                 continue
             sections = []
             for station in region.sample_stations(spec.sample_frequency):
-                selected = _section_points(region, station, spec)
+                section, _ = region.cross_section_at(station)
+                selected = tuple(point for point in section if point.code in point_codes)
                 if selected:
                     sections.append((station, selected))
             if not sections:
@@ -131,7 +145,6 @@ class CorridorSurfaceBuilder:
                                 region_indices[triangle.c],
                             ))))
 
-        name = spec.name or f"{corridor.name}_{spec.code.value}"
         if use_region_mesh:
             if not spec.use_boundary:
                 boundaries = []
@@ -170,17 +183,3 @@ def _resolve_baseline(
         if profile is None:
             raise ValueError(f"Missing profile: {baseline.profile_name}")
     return alignment, profile
-
-
-def _section_points(
-    region: CorridorRegion, station: float, spec: CorridorSurfaceSpec
-) -> tuple[AssemblyPoint, ...]:
-    points, links = region.cross_section_at(station)
-    if spec.point_code is not None:
-        return tuple(p for p in points if p.code == spec.point_code)
-    if spec.link_code is None and spec.code is CorridorSurfaceCode.RAIL_TOP:
-        return tuple(p for p in points if p.code in (PointCode.LEFT_RAIL, PointCode.RIGHT_RAIL))
-    codes = (spec.link_code,) if spec.link_code is not None else _LINK_CODES[spec.code]
-    return tuple(dict.fromkeys(
-        point for link in links if link.code in codes for point in (link.start, link.end)
-    ))

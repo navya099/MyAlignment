@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from myalignment.pressure.appurtenance import PressureAppurtenance
-from myalignment.pressure.cover import _minimum_covers
+from myalignment.pipe._cover import minimum_covers
 from myalignment.pressure.fitting import PressureFitting
 from myalignment.pressure.part import _positive
 from myalignment.pressure.pipe import PressurePipe
@@ -114,10 +114,11 @@ class PressureNetwork:
 
     def with_cover_from(self, surface: TinSurface) -> PressureNetwork:
         """TIN 위쪽 표고와 외측 관정고로 관별 최소 토피를 평가한다."""
+        runs = ((pipe.centerline, pipe.part.outer_diameter_m / 2) for pipe in self.pipes)
         return replace(
             self, cover_sampled=True, reference_surface=surface.name or self.reference_surface,
             pipes=tuple(
                 replace(pipe, cover=cover, surface_name=surface.name or pipe.surface_name or self.reference_surface)
-                for pipe, cover in zip(self.pipes, _minimum_covers(self.pipes, surface), strict=True)
+                for pipe, cover in zip(self.pipes, minimum_covers(runs, surface), strict=True)
             ),
         )

@@ -21,6 +21,8 @@ from myalignment.profile.profiletype import ProfileType
 from myalignment.profile.station_mapped_entity import StationMappedProfileEntity
 
 if TYPE_CHECKING:
+    from myalignment.alignment.alignment import Alignment
+    from myalignment.surface.tin_surface import TinSurface
     from myalignment.alignment.station_map import StationMap
 
 
@@ -48,6 +50,23 @@ class Profile:
         """오름차순 (원시 측점, 표고) 행을 접선으로 연결한다."""
         entities = ProfileEntityCollection(tuple(_point_tangents(points)))
         return cls(name=name, profile_type=profile_type, entities=entities)
+
+    @classmethod
+    def from_surface(
+        cls, alignment: Alignment, surface: TinSurface, *, name: str = "EG",
+        start_station: float | None = None, end_station: float | None = None,
+        offset: float = 0.0, interval: float = 10.0,
+    ) -> Self:
+        """현재 TIN에서 연속된 EG 종단을 추출한다. 측점은 원시 측점, 양의 횡거는 오른쪽이다.
+
+        직선에서는 삼각망 변 교점의 표고를 연결한다. 곡선에서는 교점과 최대 interval(m)
+        간격의 실측 선형 좌표에서 표고를 구한 뒤 측점 사이를 선형 보간한다.
+        지정 범위에 TIN 공백 또는 불연속이 있으면 해당 측점과 함께 ValueError를 발생시킨다.
+        """
+        from myalignment.profile._surface import surface_profile_points
+
+        points = surface_profile_points(alignment, surface, start_station, end_station, offset, interval)
+        return cls.from_points(points, name=name, profile_type=ProfileType.EG)
 
     @classmethod
     def from_pvis(

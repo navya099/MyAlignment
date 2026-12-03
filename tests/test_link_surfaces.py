@@ -1,22 +1,29 @@
 import math
+from enum import Enum
 
 import pytest
 
 from myalignment.alignment import AlignmentBuilder
 from myalignment.assembly import AssemblyBuilder
 from myalignment.assembly.codes import LinkCode, PointCode
+from myalignment.assembly.conditional.builder import ConditionalSubassemblyBuilder
+from myalignment.assembly.conditional.condition import Condition
+from myalignment.assembly.conditional.condition_type import ConditionType
+from myalignment.assembly.custom import CustomSubassemblyBuilder
 from myalignment.assembly.subassemblies.basic_lane import BasicLane
 from myalignment.assembly.subassemblies.side_slope import SideSlope
-from myalignment.corridor import CorridorBuilder
+from myalignment.corridor import CorridorBuilder, CorridorSurfaceSpec
 from myalignment.corridor.link_surface_manager import LinkSurfaceManager
 from myalignment.corridor.link_surface_quantity import LinkSurfaceQuantity
 from myalignment.corridor.link_surface_spec import LinkSurfaceSpec
 from myalignment.corridor.multi_link_surface_builder import MultiLinkSurfaceBuilder
+from myalignment.corridor.surface_code import CorridorSurfaceCode
 from myalignment.corridor.surface_extraction_mode import SurfaceExtractionMode as Mode
 from myalignment.export.dxf_writer import DxfWriter
 from myalignment.profile import ProfileBuilder
 from myalignment.render.link_surface_renderer import LinkSurfaceRenderer
 from myalignment.render.scene import Scene
+from myalignment.surface.tin_surface import TinSurface
 
 
 @pytest.fixture
@@ -54,6 +61,54 @@ def test_same_code_disjoint_slopes_and_station_gaps(road, use_boundary):
     assert surface.triangle_at(100, 204) is None
     assert surface.triangle_at(104, 215) is None
     assert surface.triangle_at(104, 224) is not None
+
+
+@pytest.mark.parametrize("use_boundary", [True, False])
+@pytest.mark.parametrize("selection", [
+    {"code": CorridorSurfaceCode.SLOPE},
+    {"code": CorridorSurfaceCode.CUSTOM, "link_code": LinkCode.SLOPE},
+])
+def test_corridor_design_surface_uses_only_actual_link_footprints(road, use_boundary, selection):
+    corridor, sources = road
+    spec = CorridorSurfaceSpec(**selection, use_boundary=use_boundary, sample_frequency=None)
+    surface = corridor.build_surface(spec, **sources)
+    assert surface.area_2d == pytest.approx(64)
+    assert surface.triangle_at(100, 204) is None   # 차로 사이
+    assert surface.triangle_at(104, 215) is None   # 영역 사이
+    assert surface.elevation_at(104, 204) == pytest.approx(9.9)
+
+    # 두 사면의 폭은 각각 2 m이며, 원지반과 사면의 평균 표고 차는 1.5 m다.
+    ground = TinSurface.from_points([
+        (90, 200, 11), (110, 200, 11), (90, 230, 14), (110, 230, 14),
+    ])
+    assert ground.volume_between(surface) == pytest.approx((96, 0))
+
+
+def test_point_selection_takes_precedence_over_link_code(road):
+    corridor, sources = road
+    surface = corridor.build_surface(CorridorSurfaceSpec(
+        code=CorridorSurfaceCode.CUSTOM, link_code=LinkCode.SLOPE, point_code=PointCode.CATCH_POINT,
+    ), **sources)
+    assert surface.area_2d == pytest.approx(160)
+
+
+def test_custom_link_missing_at_a_station_splits_the_tin_within_a_single_region():
+    class SurveyCode(Enum):
+        BENCH = "Bench"
+
+    bench = (CustomSubassemblyBuilder().add_point(PointCode.EDGE)
+             .add_point(PointCode.EDGE, "3").add_link(0, 1, SurveyCode.BENCH).build())
+    middle = Condition(ConditionType.CUSTOM, 10, "==", "station")
+    part = ConditionalSubassemblyBuilder().add_branch(middle, BasicLane()).else_(bench).build()
+    axis = AlignmentBuilder("Axis").with_pi_coords([(0, 0), (20, 0)]).build()
+    corridor = (CorridorBuilder().add_baseline_from_alignment(axis)
+                .add_region("Road", 0, 20, AssemblyBuilder().add_right(part).build()).build())
+    surface = corridor.build_surface(
+        CorridorSurfaceSpec(code=CorridorSurfaceCode.CUSTOM, link_code=SurveyCode.BENCH),
+        alignments={axis.name: axis},
+    )
+    assert surface.area_2d == pytest.approx(30)
+    assert surface.triangle_at(10, -1) is None
 
 
 def test_all_links_skip_vertical_faces_and_preserve_independent_levels(road):

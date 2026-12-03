@@ -203,3 +203,44 @@ def test_asymmetric_parabola_reversed():
     # 경계 구배 반전 대칭
     assert math.isclose(r.grade_at(r.start_station), -p.grade_at(p.end_station), abs_tol=1e-9)
     assert math.isclose(r.grade_at(r.end_station), -p.grade_at(p.start_station), abs_tol=1e-9)
+
+@pytest.mark.parametrize("values", [
+    (5, 5, 10, 11), (6, 5, 10, 10),
+    (math.nan, 5, 10, 11), (0, math.inf, 10, 11),
+    (0, 5, -math.inf, 11), (0, 5, 10, math.nan),
+])
+def test_invalid_tangent_extent_and_coordinates_are_rejected(values):
+    with pytest.raises(ValueError):
+        ProfileBuilder().add_tangent(*values)
+    with pytest.raises(ValueError):
+        ProfileTangent.create(*values)
+
+
+def test_single_elevation_point_tangent_has_zero_grade():
+    for tangent in (ProfileTangent(), ProfileTangent.create(15, 15, 30, 30)):
+        assert tangent.length == tangent.grade == 0
+        assert tangent.elevation_at(tangent.start_station) == tangent.start_elevation
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("pvi_station", math.nan), ("pvi_elevation", math.inf),
+    ("grade_in", -math.inf), ("grade_out", math.nan),
+])
+def test_parabola_builders_reject_nonfinite_pvi_or_grade(field, value):
+    data = dict(pvi_station=50, pvi_elevation=10, grade_in=0.02, grade_out=-0.03)
+    data[field] = value
+    with pytest.raises(ValueError):
+        ProfileBuilder().add_symmetric_parabola(**data, curve_length=20)
+    with pytest.raises(ValueError):
+        ProfileBuilder().add_asymmetric_parabola(**data, length_in=8, length_out=12)
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf])
+def test_parabola_builders_reject_nonfinite_curve_lengths(value):
+    data = dict(pvi_station=50, pvi_elevation=10, grade_in=0.02, grade_out=-0.03)
+    with pytest.raises(ValueError):
+        ProfileBuilder().add_symmetric_parabola(**data, curve_length=value)
+    with pytest.raises(ValueError):
+        ProfileBuilder().add_asymmetric_parabola(**data, length_in=value, length_out=12)
+    with pytest.raises(ValueError):
+        ProfileBuilder().add_asymmetric_parabola(**data, length_in=8, length_out=value)

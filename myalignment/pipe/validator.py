@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 
 class PipeNetworkValidator:
-    """구조물 연결, 흐름 방향과 관 끝점의 토피를 검사한다."""
+    """구조물 연결, 흐름 방향과 관로의 토피를 검사한다."""
 
     MIN_COVER = 0.6
     MIN_SLOPE = 0.005
@@ -21,7 +21,7 @@ class PipeNetworkValidator:
         cls, network: PipeNetwork, *, surface: TinSurface | None = None,
         min_cover: float = MIN_COVER, min_slope: float = MIN_SLOPE,
     ) -> list[str]:
-        """지표면이 지정된 경우 양 끝점의 TIN 범위와 최소 토피를 검사한다."""
+        """지표면이 지정된 경우 관 전체의 TIN 범위와 최소 토피를 검사한다."""
         if not all(math.isfinite(value) and value >= 0 for value in (min_cover, min_slope)):
             raise ValueError("min_cover and min_slope must be finite and nonnegative")
         if surface is not None:
@@ -55,6 +55,12 @@ class PipeNetworkValidator:
                     errors.append(f"{label}: {side} cover {cover:.3f} m is below {min_cover:g} m")
                 elif cover is None and (check_surface or pipe.surface_name):
                     errors.append(f"{label}: {side} surface elevation is unavailable")
+            if network.cover_sampled and pipe.min_cover is None and None not in (pipe.cover_start, pipe.cover_end):
+                errors.append(f"{label}: surface coverage is incomplete along the pipe")
+            if pipe.min_cover is not None and pipe.min_cover < min_cover - 1e-8:
+                # Endpoint violations already carry the side and cover in their message.
+                if all(value is None or value >= min_cover - 1e-8 for value in (pipe.cover_start, pipe.cover_end)):
+                    errors.append(f"{label}: minimum cover {pipe.min_cover:.3f} m is below {min_cover:g} m")
             if pipe.start_structure_id == pipe.end_structure_id:
                 errors.append(f"{label}: start and end must use different structures")
             if pipe.length <= 1e-8:

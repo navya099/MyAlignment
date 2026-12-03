@@ -1,6 +1,7 @@
 # profile/profile_symmetric_parabola.py
 from __future__ import annotations
 from dataclasses import dataclass
+import math
 
 from myalignment.profile.profileentity import ProfileEntity
 from myalignment.profile.profileentitytype import ProfileEntityType
@@ -26,8 +27,15 @@ class ProfileSymmetricParabola(ProfileEntity):
     _curve_length: float = 0.0
 
     def __post_init__(self):
+        ProfileEntity.__post_init__(self)
+        if not all(math.isfinite(x) for x in (
+            self._pvi_station, self._pvi_elevation, self._grade_in, self._grade_out, self._curve_length,
+        )):
+            raise ValueError("PVI, 구배와 종곡선 길이는 유한해야 합니다.")
         if self._curve_length <= 0:
             raise ValueError(f"curve_length > 0 필요: {self._curve_length}")
+        if not self.start_station < self._pvi_station < self.end_station:
+            raise ValueError("PVI는 서로 다른 곡선 시작·종료 측점 사이에 있어야 합니다.")
         if abs(self._grade_out - self._grade_in) < 1e-12:
             raise ValueError("grade_in == grade_out (포물선 불가)")
 
