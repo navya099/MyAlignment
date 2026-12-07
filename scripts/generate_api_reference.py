@@ -8,7 +8,11 @@ from posixpath import relpath
 import mkdocs_gen_files
 
 
-PUBLIC_FUNCTIONS = {"myalignment.utils.coordinate_utils.convert_coordinates"}
+PUBLIC_FUNCTIONS = {
+    "myalignment.assembly.custom.pkt.load_pkt",
+    "myalignment.assembly.custom.pkt_export.export_pkt",
+    "myalignment.utils.coordinate_utils.convert_coordinates",
+}
 
 
 def generate() -> None:

@@ -494,6 +494,18 @@ assert wider.param_set.outputs()["crossfall_percent"] == -2.0
 - `add_shape()`는 하나의 닫힌 경계를 이루는 링크에 형상 코드를 지정합니다. `QuantityTakeoff`는 그 코드로 재료 물량을 집계합니다. `custom_lane()`은 닫힌 포장층을 정의하는 예제입니다.
 - `presets`에는 차로, 갓길·연석, V형 배수로, 사면, 도시도로 단면이 있습니다. `custom_slope()`는 `TargetDTM`으로 연결된 지표면과의 교점을 사용합니다. 타깃을 연결하지 않았거나 교점을 찾지 못하면 지정한 높이와 사면비로 배치합니다.
 
+## Subassembly Composer PKT 가져오기
+
+`myalignment.assembly.custom.load_pkt("노반.pkt")`는 지원하는 PKT의 XAML을 읽어 `CustomSubassembly`로 변환합니다. PKT가 여러 개 들어 있는 ZIP은 `load_pkt("횡단구성요소.zip", member="경부고속철도 표준횡단면도-성토.pkt")`처럼 멤버 이름을 지정합니다. 반환된 객체는 `AssemblyBuilder().add_center(subassembly)`로 배치할 수 있습니다. 읽어 온 숫자 입력은 `with_params()`로 변경할 수 있습니다.
+
+현재 범위는 미터 단위 중앙 배치, 순차 워크플로, 상대 횡거·표고차 또는 고정 횡거·구배로 정의된 점, 보조점, 직선 링크입니다. 점과 링크의 단일 코드 값을 보존하고, 코드가 비어 있으면 원본 점·링크 ID를 사용합니다. `CK_Slope_Korea`처럼 XAML 없이 DLL로 구성된 PKT, 조건 분기, 곡선·형상, 동적 타깃이 필요한 활동은 `UnsupportedPktError`를 반환합니다.
+
+### 기존 PKT의 기본값 내보내기
+
+`myalignment.assembly.custom.export_pkt("template.pkt", "edited.pkt", parameters={"Width": 5.0})`는 기존 Subassembly Composer PKT의 XAML과 ATC에 기록된 입력 기본값을 함께 수정한 새 패키지를 저장합니다. `parameters`에는 도면에 표시되는 번역명 대신 XAML에 선언된 입력 이름을 사용합니다. 입력이 Double, Grade 또는 Slope이고 XAML과 ATC에 숫자 기본값이 있어야 합니다. Grade와 Slope의 값은 기존 PKT에서 사용하는 형식으로 전달합니다. 예를 들어 3%의 Grade는 `0.03`입니다.
+
+ZIP에서 PKT를 골라 수정할 때는 `member="일반철도노반(확장용)-0.1.pkt"` 같이 멤버를 지정합니다. 카탈로그 ID, 워크플로, 나머지 파일의 내용은 템플릿에서 가져옵니다. 내보낸 기본값을 Civil 3D에서 확인할 때는 기존 코리더의 타깃이나 입력값이 기본값을 덮어쓰지 않는 별도 시험 도면을 사용합니다.
+
 ## 중력식 관망
 
 `PipeNetworkBuilder`에 맨홀과 기타 관망 구조물을 추가하고, 구조물 이름이나 ID로 직선 관로를 연결합니다. 위치는 `Point2d` 또는 선형의 원시 측점과 횡거로 지정합니다. 원시 측점으로 입력할 때는 `with_alignment(alignment)`에 선형 객체를 전달합니다. 관들만 만나는 접속점은 `add_null_structure()`로 추가합니다.
