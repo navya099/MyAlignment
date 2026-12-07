@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import groupby
 import math
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
@@ -217,6 +218,8 @@ def _profile(node, factor, bounds=None):
                 points.extend(zip(values[::2], values[1::2]))
             elif _tag(child) != "Feature":
                 raise ValueError(f"Unsupported ProfSurf element {_tag(child)!r}")
+        # Civil 3D can repeat the exact same point at the end of a ProfSurf.
+        points = [point for point, _ in groupby(points)]
         return Profile.from_points(_fit_profile_endpoints(points, bounds), name=name)
     if kind != "ProfAlign":
         raise ValueError(f"Unsupported Profile element {kind!r}")

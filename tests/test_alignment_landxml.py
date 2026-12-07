@@ -6,8 +6,12 @@ import pytest
 
 from myalignment.alignment import Alignment
 from myalignment.alignment.station_equation_type import StationEquationType
+from myalignment.assembly import AssemblyBuilder
+from myalignment.assembly.subassemblies.basic_lane import BasicLane
+from myalignment.corridor import CorridorBuilder
 from myalignment.enitity.spiral_entity import SpiralEntity
 from myalignment.profile import Profile, ProfileType
+from myalignment.section.section_view_builder import SectionViewBuilder
 
 
 NS = "http://www.landxml.org/schema/LandXML-1.2"
@@ -20,6 +24,34 @@ def _document(path, alignments, units='<Metric linearUnit="meter"/>'):
         f'<Alignments>{alignments}</Alignments></LandXML>', encoding="utf-8",
     )
     return path
+
+
+@pytest.mark.parametrize("last_elevation", [105, 106])
+def test_profsurf_repeated_end_point_and_corridor_baseline(tmp_path, last_elevation):
+    path = _document(tmp_path / "terrain-profile.xml", f"""
+    <Alignment name="Road" length="20" staStart="100">
+      <CoordGeom><Line><Start>0 0</Start><End>0 20</End></Line></CoordGeom>
+      <Profile name="Road">
+        <ProfSurf name="Ground" state="existing">
+          <PntList2D>100 101 120 105 120 {last_elevation}</PntList2D>
+        </ProfSurf>
+      </Profile>
+    </Alignment>
+    """)
+    if last_elevation != 105:
+        with pytest.raises(ValueError, match="raw stations must be strictly increasing"):
+            Alignment.from_landxml(path)
+        return
+
+    axis = Alignment.from_landxml(path)
+    assert axis.eg_profile.profile_type is ProfileType.EG
+    assert axis.fg_profile is None
+    lane = AssemblyBuilder().add_right(BasicLane()).build()
+    corridor = (CorridorBuilder().add_baseline_from_alignment(axis, profile=axis.eg_profile)
+                .add_region("Road", 100, 120, lane).build())
+    data = SectionViewBuilder.build_data(corridor, axis, 110)
+    assert corridor.baselines[0].profile_name == "Ground"
+    assert data.max_elevation == pytest.approx(103)
 
 
 def test_reads_metric_rounding_and_us_survey_units_with_station_equations(tmp_path):
