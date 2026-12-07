@@ -1,10 +1,12 @@
 # assembly/assembly.py
 from __future__ import annotations
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from myalignment.assembly.codes import PointCode
 from myalignment.assembly.link import AssemblyLink
+from myalignment.assembly.pier import Pier, PierPlacement
 from myalignment.assembly.point import AssemblyPoint
 from myalignment.assembly.subassembly import Subassembly
 from myalignment.target.mapping import TargetMapping
@@ -28,6 +30,7 @@ class Assembly:
     right_subassemblies: tuple[Subassembly, ...] = field(default_factory=tuple)
 
     center_subassembly: Subassembly | None = None
+    pier_placements: tuple[PierPlacement, ...] = field(default=(), kw_only=True)
 
     @property
     def has_conditional(self) -> bool:
@@ -159,12 +162,18 @@ class AssemblyBuilder:
         self._left: list[Subassembly] = []
         self._center: Subassembly | None = None
         self._right: list[Subassembly] = []
+        self._piers: list[PierPlacement] = []
 
     def add_center(self, sub: Subassembly) -> "AssemblyBuilder":
         """양쪽에 걸친 서브어셈블리를 기준점에 한 번 배치."""
         if self._center is not None:
             raise ValueError("중심 서브어셈블리는 하나만 배치할 수 있습니다")
         self._center = sub
+        return self
+
+    def add_pier(self, pier: Pier, *, stations: Iterable[float], offset: float = 0.0) -> AssemblyBuilder:
+        """연속 단면과 독립적으로 지정한 원시 측점에 기둥을 배치한다."""
+        self._piers.append(PierPlacement(pier, tuple(stations), offset))
         return self
 
     def add_right(self, sub: Subassembly) -> "AssemblyBuilder":
@@ -201,4 +210,5 @@ class AssemblyBuilder:
             center_subassembly=self._center,
             left_subassemblies=tuple(self._left),
             right_subassemblies=tuple(self._right),
+            pier_placements=tuple(self._piers),
         )

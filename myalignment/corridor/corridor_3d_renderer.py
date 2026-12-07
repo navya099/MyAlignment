@@ -35,6 +35,12 @@ class Corridor3DRenderer:
             for first, second in zip(sections, sections[1:]):
                 check_section_topology(first, second)
                 primitives.extend(Primitive3D.line(a, b, longitudinal) for a, b in zip(first.points, second.points))
+        for pier in corridor.pier_instances(alignment, profile=profile):
+            mesh = pier.mesh(offset_elevation)
+            edges = (*((i, (i + 1) % 4) for i in range(4)),
+                     *((i + 4, (i + 1) % 4 + 4) for i in range(4)),
+                     *((i, i + 4) for i in range(4)))
+            primitives.extend(Primitive3D.line(mesh.points[a], mesh.points[b], mesh.style) for a, b in edges)
         return Scene3D(tuple(primitives))
 
     @classmethod
@@ -61,6 +67,7 @@ class Corridor3DRenderer:
                 groups[cls.LINK_COLORS.get(getattr(code, "value", ""), 7)].append(triangle)
             for color, faces in groups.items():
                 primitives.append(_indexed_mesh(mesh.vertices, faces, Style3D(color=color, layer="C-CORRIDOR-MESH")))
+        primitives.extend(pier.mesh(offset_elevation) for pier in corridor.pier_instances(alignment, profile=profile))
         return Scene3D(tuple(primitives))
 
     @classmethod

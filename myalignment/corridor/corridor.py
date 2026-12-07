@@ -12,6 +12,7 @@ from myalignment.corridor.surface_set import CorridorSurfaceSet
 from myalignment.target.reference import TargetObjectType
 
 if TYPE_CHECKING:
+    from myalignment.corridor.piers import PierInstance
     from myalignment.alignment.alignment import Alignment
     from myalignment.assembly.section_context import SectionContext
     from myalignment.corridor.feature_line_spec import CorridorFeatureLineSpec
@@ -101,6 +102,14 @@ class Corridor:
                 continue
             yield region, baseline
 
+    def pier_instances(
+        self, alignment: Alignment, *, profile: Profile | None = None, baseline_name: str | None = None,
+    ) -> tuple[PierInstance, ...]:
+        """기둥의 월드 좌표와 개별 체적을 반환한다."""
+        from myalignment.corridor.piers import _pier_instances
+
+        return _pier_instances(self, alignment, profile=profile, baseline_name=baseline_name)
+
     def region_by_name(self, name: str) -> CorridorRegion | None:
         for r in self.regions:
             if r.name == name:
@@ -189,8 +198,15 @@ class Corridor:
                     if key not in binding_maps:
                         binding_maps[key] = _compose_station_maps(binding_map, inverse)
                     binding_map = binding_maps[key]
+                assembly = region.assembly
+                if getattr(assembly, "pier_placements", ()):
+                    assembly = replace(assembly, pier_placements=tuple(
+                        replace(item, stations=tuple(transform(s) for s in item.stations),
+                                offset=-item.offset if reverse else item.offset)
+                        for item in assembly.pier_placements
+                    ))
                 region = replace(
-                    map_range(region), baseline_name=name, _mirrored=region._mirrored ^ reverse,
+                    map_range(region), assembly=assembly, baseline_name=name, _mirrored=region._mirrored ^ reverse,
                     context_provider=provider, _binding_station_map=binding_map,
                     cant_curve=cant._map_stations(transform, reverse=reverse) if cant is not None else None,
                 )

@@ -2,4 +2,6 @@
 
 from .assembly import Assembly, AssemblyBuilder
 
-__all__ = ["Assembly", "AssemblyBuilder"]
+from .pier import Pier, PierPlacement
+
+__all__ = ["Assembly", "AssemblyBuilder", "Pier", "PierPlacement"]

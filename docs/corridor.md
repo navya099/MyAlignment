@@ -314,6 +314,38 @@ print(CorridorRehabReport.from_history(tx.history).to_text())
 - 분할은 `_A`, `_B` 이름을 만들고 원래 영역의 어셈블리, 타깃, 캔트를 유지합니다. 같은 기준선에서 인접하고 캔트 및 배치 방향이 호환되는 영역을 병합하면 앞쪽 영역의 설정과 `_merged` 이름을 사용합니다.
 - 편집으로 영역이 바뀌면 등록된 TIN 표면과 피처라인을 비웁니다. 필요에 따라 `build_surface()`와 `extract_feature_lines()`로 새 영역에서 다시 계산합니다. 트랜잭션 이력의 `snapshot_before`는 되돌리기에 사용할 수 있습니다.
 
+## 연속 단면과 기둥 배치
+
+한 어셈블리에 연속 횡단과 기둥을 함께 등록할 수 있습니다. `stations`에는 원시 측점을 전달합니다. 기둥 폭은 횡방향, 깊이는 종방향 길이이며, 양의 횡거는 진행 방향의 오른쪽입니다.
+
+```python
+from myalignment.alignment import Alignment
+from myalignment.assembly import AssemblyBuilder, Pier
+from myalignment.assembly.subassemblies.basic_lane import BasicLane
+from myalignment.corridor import CorridorBuilder
+from myalignment.profile import Profile
+
+design = Profile.from_pvis([(0, 10), (100, 10)])
+axis = Alignment.from_pi_coords([(0, 0), (100, 0)], profiles=[design])
+assembly = (
+    AssemblyBuilder()
+    .add_right(BasicLane())
+    .add_pier(Pier(width=2, depth=1.5, bottom_elevation=4), stations=[20, 50, 80])
+    .build()
+)
+corridor = (
+    CorridorBuilder().add_baseline_from_alignment(axis, design)
+    .add_region("Deck", 0, 100, assembly).build()
+)
+piers = corridor.pier_instances(axis)
+assert [pier.station for pier in piers] == [20, 50, 80]
+assert sum(pier.volume for pier in piers) == 54
+```
+
+기둥은 해당 측점의 접선 방향으로 회전하는 수직 직사각형입니다. 상단 표고는 기준 종단 표고에 `top_offset`을 더해 계산하고, 기준 종단이 비어 있으면 표고 0을 사용합니다. 하단은 고정 표고를 지정하거나 `bottom_surface`를 전달해 기둥 중심의 TIN 표고를 읽습니다. 같은 기준선의 영역 경계에서 동일한 배치는 한 번 생성됩니다.
+
+코리더 메시와 와이어프레임에는 기둥이 독립된 형상으로 포함됩니다. 횡단 뷰는 횡단 평면에 닿은 기둥의 단면을 표시합니다. 기둥 체적은 `pier_instances()`로 조회하며, 연속 횡단에서 산출하는 재료 물량은 기존 집계를 사용합니다.
+
 ## 코리더 3D 메시 모드
 
 `Corridor.build_3d_mesh()`는 영역별 횡단을 샘플링해 3D 메시 장면을 반환합니다. 기준선에 지정한 종단과 영역의 캔트를 반영합니다. `sample_frequency`를 생략하면 영역별 표본 간격을 사용합니다.

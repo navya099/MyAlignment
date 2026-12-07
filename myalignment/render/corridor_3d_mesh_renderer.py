@@ -119,6 +119,10 @@ class Corridor3DMeshRenderer:
                     rendered = TinSurface3DRenderer.render(surface, show_wireframe=False, show_mesh=True, mesh_style=style)
                     primitives.extend(rendered.primitives)
                     labels[layer] = label
+        for pier in corridor.pier_instances(alignment, profile=profile, baseline_name=baseline_name):
+            primitive = pier.mesh(z_offset)
+            primitives.append(primitive)
+            labels[primitive.style.layer] = "Piers"
         return Scene3D(tuple(primitives), {"mesh_mode": mode.value, "mesh_layers": labels})
 
 

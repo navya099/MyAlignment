@@ -11,7 +11,7 @@ from myalignment.corridor.cross_section_3d import CrossSection3D
 from myalignment.render.scene import Scene
 from myalignment.render.section_view_renderer import SectionViewRenderer
 from myalignment.section.label_set import SectionLabelSet
-from myalignment.section.section_view_data import SectionViewData
+from myalignment.section.section_view_data import SectionLink, SectionPoint, SectionViewData
 from myalignment.section.section_view_style import SectionViewStyle
 
 if TYPE_CHECKING:
@@ -33,6 +33,7 @@ class SectionViewBuilder:
         region = corridor.region_at(station, alignment_name=alignment.name, baseline_name=baseline_name)
         if region is None or region.assembly is None:
             raise ValueError(f"STA {station}에 해당하는 Region/Assembly 없음")
+        pier_profile = profile
         baseline = corridor.baseline_for_region(region)
         if baseline is not None and profile is None and baseline.profile_name:
             profile = next((p for p in alignment.profiles if p.name == baseline.profile_name), None)
@@ -45,7 +46,23 @@ class SectionViewBuilder:
         section = CrossSection3D.from_region(
             alignment, station, region, elevation, design_elevation=design_elevation, grade=grade,
         )
-        return SectionViewData.from_cross_section_3d(section, alignment)
+        data = SectionViewData.from_cross_section_3d(section, alignment)
+        selected_baseline = baseline.name if baseline is not None else baseline_name
+        piers = corridor.pier_instances(alignment, profile=pier_profile, baseline_name=selected_baseline)
+        if not piers:
+            return data
+        center, azimuth = alignment.point_at(station), alignment.tangent_at(station)
+        points, links = list(data.points), list(data.links)
+        for pier in piers:
+            offsets = pier.section_offsets(center, azimuth)
+            if offsets is None:
+                continue
+            left, right = offsets
+            bottom, top = pier.bottom + offset_elevation, pier.top + offset_elevation
+            corners = [SectionPoint(x, z) for x, z in ((left, bottom), (right, bottom), (right, top), (left, top))]
+            points.extend(corners)
+            links.extend(SectionLink(a, b, "Pier") for a, b in zip(corners, corners[1:] + corners[:1]))
+        return replace(data, points=tuple(points), links=tuple(links))
 
     @classmethod
     def single(
