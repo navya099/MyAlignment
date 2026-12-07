@@ -58,6 +58,14 @@ assert axis.name == "Main"
 
 트랜잭션은 정상적으로 종료되면 `result`를 제공합니다. 선형 수정 시 연결 객체의 측점이 갱신됩니다. 같은 트랜잭션에서 새로 공급하는 종단과 구조물은 편집 후 측점 기준으로 입력합니다.
 
+## 레거시 한국식 3차 포물선
+
+`SpiralType.KoreanCubicLegacy`는 tacoma-nr의 한국식 3차 포물선 측점 규약을 사용합니다. `Alignment.from_pi_coords(..., spiral_type=SpiralType.KoreanCubicLegacy)` 또는 `AlignmentBuilder.with_spiral_lengths(..., spiral_type=SpiralType.KoreanCubicLegacy)`에서 선택합니다.
+
+진입·진출 길이에는 완화곡선장 `L`을 입력합니다. 예전 제원이 접선 방향 끝점 거리 `X1 = m * z / 1000`만 제공하면 `L = X1 * (1 + (X1 / (2 * R))**2 / 10)`으로 환산합니다. 내부 측점의 5차 근사식은 원곡선 접속점에 정확히 도달하도록 끝점 기준으로 정규화합니다. 반경 `R`은 접속 원곡선의 반경이며 포물선 끝의 미분 곡률은 해당 반경의 역수와 차이가 날 수 있습니다.
+
+이 타입은 기존 프로젝트 재현에 사용합니다. LandXML 내보내기에서는 미지원 완화곡선 오류로 처리합니다.
+
 ## 교차 및 측점 방정식
 
 ```python

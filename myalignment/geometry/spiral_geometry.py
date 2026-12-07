@@ -46,6 +46,33 @@ class _SurveyCubic:
 
 
 @dataclass(frozen=True, slots=True)
+class _KoreanLegacyCubic:
+    """Legacy cubic with a fifth-order nominal station-to-X approximation."""
+
+    end_x: float
+    correction: float
+
+    @classmethod
+    def from_length(cls, length: float, radius: float) -> _KoreanLegacyCubic:
+        ratio = length / radius
+        # The derivative of the legacy station series must stay positive.
+        if not math.isfinite(ratio) or ratio >= math.sqrt(8):
+            raise ValueError("KoreanCubicLegacy requires L/R < sqrt(8)")
+        low, high = 0.0, 1.0
+        for _ in range(56):
+            fraction = (low + high) / 2
+            if fraction * (1 + (ratio * fraction) ** 2 / 40) < 1:
+                low = fraction
+            else:
+                high = fraction
+        return cls(length * ((low + high) / 2), ratio ** 2 / 40)
+
+    def x_at(self, fraction: float) -> float:
+        # Scale the truncated series to land exactly at the legacy PC point.
+        return self.end_x * (fraction - self.correction * fraction ** 5) / (1 - self.correction)
+
+
+@dataclass(frozen=True, slots=True)
 class SpiralParams:
     """완화곡선 파라미터 (불변)."""
     radius: float  # 곡선 반경
@@ -75,12 +102,18 @@ class SpiralGeometry(Geometry):
     _offset: float = field(default=0.0, repr=False, kw_only=True)
     _survey_cubic: _SurveyCubic | None = field(default=None, repr=False, kw_only=True)
     _integrate_clothoid: bool = field(default=False, repr=False, kw_only=True)
+    _korean_cubic: _KoreanLegacyCubic | None = field(init=False, default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if self.params is None:
             raise ValueError("params가 None입니다.")
         if self.direction == CurveDirection.NULL:
             raise ValueError("direction이 NULL입니다.")
+        if self.params.spiral_type is SpiralType.KoreanCubicLegacy:
+            length, radius = self.params.length, self.params.radius
+            if not all(map(math.isfinite, (length, radius))):
+                raise ValueError("KoreanCubicLegacy length and radius must be finite")
+            object.__setattr__(self, "_korean_cubic", _KoreanLegacyCubic.from_length(length, radius))
 
     @property
     def length(self) -> float:
@@ -216,6 +249,12 @@ class SpiralGeometry(Geometry):
             fraction = cubic.fraction_at(s / L)
             return cubic.x * fraction, cubic.y * fraction**3
 
+        if self._korean_cubic is not None:
+            end_x = self._korean_cubic.end_x
+            x = self._korean_cubic.x_at(s / L)
+            fraction = x / end_x
+            return x, (end_x / R) * end_x * fraction ** 3 / 6
+
         if stype in (SpiralType.Clothoid, SpiralType.OffsetClothoid):
             if self._integrate_clothoid:
                 angle = s * s / (2 * R * L)
@@ -269,6 +308,10 @@ class SpiralGeometry(Geometry):
         if self._survey_cubic is not None:
             cubic = self._survey_cubic
             return math.atan(cubic.slope * cubic.fraction_at(s / length)**2)
+        if self._korean_cubic is not None:
+            end_x = self._korean_cubic.end_x
+            fraction = self._korean_cubic.x_at(s / length) / end_x
+            return math.atan((end_x / radius) * fraction ** 2 / 2)
         if kind in (SpiralType.Clothoid, SpiralType.OffsetClothoid):
             angle = s * s / (2 * radius * length)
             if self._integrate_clothoid:

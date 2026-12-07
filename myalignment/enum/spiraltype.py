@@ -22,3 +22,6 @@ class SpiralType(Enum):
     OffsetHalfWaveLenDimnTangent2 = 1048839
 
     OffsetInvalidSpiralType = 268435455
+
+    # MyAlignment extension, outside the Civil 3D identifiers.
+    KoreanCubicLegacy = "KoreanCubicLegacy"
