@@ -118,3 +118,26 @@ def test_depth_labels_render_in_profile_view_and_export(tmp_path):
     assert DepthLabelRenderer.LAYER in contents
     assert "Grade: +5.00%" in contents
     assert contents.rstrip().endswith("EOF")
+
+
+def test_alignment_crossing_projection_and_vertical_depth_in_station_window():
+    from myalignment.alignment import Alignment
+    from myalignment.profile import Profile, ProjectionBuilder
+
+    source = Alignment.from_pi_coords([(0, 0), (10, 0)], start_station=100, profiles=[
+        Profile.from_points([(100, 10), (110, 20)]),
+    ])
+    target = Alignment.from_pi_coords([(5, -2), (5, 8)], start_station=200, profiles=[
+        Profile.from_points([(200, 30), (210, 40)]),
+    ])
+    projections, labels = ProjectionBuilder.project_alignment_crossings_with_depth(source, target)
+    assert projections[0].elevation == pytest.approx(32)
+    assert labels[0].evaluate(())["Elevation Difference"] == "+17.000"
+    assert labels[0].summary(())["grade"] is None
+    scene = ProfileViewRenderer.render(
+        source.profiles, source.name, ProfileViewStyle(vertical_exaggeration=1),
+        station_range=(104, 106), projections=projections, depth_labels=labels,
+    )
+    assert any(p.text == "ΔE: +17.000 m" for p in scene.primitives)
+    assert any(p.style.layer == DepthLabelRenderer.LAYER and p.points == (Point2d(105, 15), Point2d(105, 32))
+               for p in scene.primitives)

@@ -6,11 +6,15 @@ from typing import TYPE_CHECKING
 from cadgeom import Point2d
 
 from myalignment.alignment.alignment_side import AlignmentSide
-from myalignment.alignment.intersection import intersect_ray_with_collection, intersection_stations
+from myalignment.alignment.intersection import (
+    _intersection_station_pairs, intersect_ray_with_collection, intersection_stations,
+)
+from myalignment.alignment.intersection_result import AlignmentIntersection
 from myalignment.core.station_offset import StationOffsetPoint
 
 if TYPE_CHECKING:
     from myalignment.alignment.alignment import Alignment
+    from myalignment.profile.profile import Profile
 
 
 class AlignmentQuery:
@@ -95,6 +99,41 @@ class AlignmentQuery:
             for station in intersection_stations(first, second)
         ]
         return _dedupe_by_station(candidates, tol)
+
+    @staticmethod
+    def intersections_with_elevations(
+        a: Alignment, b: Alignment, *, source_profile: Profile | None = None,
+        target_profile: Profile | None = None, tol: float = 1e-3,
+    ) -> list[AlignmentIntersection]:
+        """두 선형의 교차 측점에서 선택한 종단의 표고를 조회한다."""
+        if not math.isfinite(tol) or tol < 0:
+            raise ValueError("교차점 중복 제거 공차는 유한한 음이 아닌 값이어야 합니다.")
+
+        def elevation(profile, station):
+            if profile is None or not profile.is_valid or not profile.start_station <= station <= profile.end_station:
+                return None
+            return profile.elevation_at(station)
+
+        source = source_profile if source_profile is not None else a.fg_profile or a.eg_profile
+        target = target_profile if target_profile is not None else b.fg_profile or b.eg_profile
+        candidates = sorted(
+            pair for first in a.entities for second in b.entities
+            for pair in _intersection_station_pairs(first, second)
+        )
+        results = []
+        for sa, sb in candidates:
+            duplicate = False
+            for previous in reversed(results):
+                if sa - previous.source_station > tol:
+                    break
+                if abs(sb - previous.target_station) <= tol:
+                    duplicate = True
+                    break
+            if not duplicate:
+                results.append(AlignmentIntersection(
+                    a.point_at(sa), sa, sb, elevation(source, sa), elevation(target, sb),
+                ))
+        return results
 
     # ================================================================
     # 편의

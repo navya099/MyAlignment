@@ -8,6 +8,7 @@ from cadgeom import Point2d
 
 from myalignment.alignment.alignment_query import AlignmentQuery
 from myalignment.alignment.alignment_transaction import AlignmentTransaction
+from myalignment.alignment.intersection_result import AlignmentIntersection
 from myalignment.alignment.label_set import AlignmentLabelSet
 from myalignment.alignment.offset_station_map import OffsetStationMap
 from myalignment.alignment.station_map import StationMap
@@ -280,6 +281,20 @@ class Alignment:
     def intersection_with(self, other: "Alignment") -> list[StationOffsetPoint]:
         """두 선형의 교차점들 (station-offset)."""
         return AlignmentQuery.intersection(self, other)
+
+    def intersections_with_elevations(
+        self, other: "Alignment", *, source_profile: Profile | None = None,
+        target_profile: Profile | None = None, tol: float = 1e-3,
+    ) -> list[AlignmentIntersection]:
+        """교차 XY, 양쪽 원시 측점과 종단 표고를 원본 측점 순으로 반환한다.
+
+        종단을 생략하면 각 선형의 FG를 우선 사용하고 없으면 EG를 사용한다.
+        종단이 없거나 측점이 종단 범위 밖이면 해당 표고는 None이다.
+        겹침은 요소별 구간 끝점으로 표시한다.
+        """
+        return AlignmentQuery.intersections_with_elevations(
+            self, other, source_profile=source_profile, target_profile=target_profile, tol=tol,
+        )
 
     def offset_alignment(self, offset: float) -> Self:
         """평행 이동한 기하와 연결 객체에 새 측점을 적용한다."""

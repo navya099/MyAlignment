@@ -77,6 +77,8 @@ assert axis.display_to_raw_stations(2023) == (1073.0,)
 
 `intersection_with()`는 호출한 선형의 원시 측점으로 교차점을 반환합니다. 요소의 겹침 구간은 양 끝점을 반환합니다. 한 표시 측점에 여러 원시 측점이 대응할 수 있으므로 다중 후보에는 `display_to_raw_stations()`를 사용합니다. `display_to_raw_station()`은 일치하는 원시 측점이 하나일 때만 값을 반환합니다.
 
+`source.intersections_with_elevations(target)`은 각 평면 교차점의 `point`(XY), `source_station`, `target_station`, `source_elevation`, `target_elevation`을 반환합니다. 측점은 두 선형 각각의 원시 측점입니다. 표고는 FG를 우선 사용하고 FG가 없으면 EG를 사용합니다. `source_profile=`과 `target_profile=`으로 종단을 직접 지정할 수 있고, 종단이 없거나 해당 측점이 종단 범위 밖이면 표고는 `None`입니다. 서로 다른 측점 쌍이 같은 XY에서 교차하면 각 쌍을 반환합니다.
+
 `offset_alignment()`는 오른쪽 양수 규약으로 평행 선형을 만들고 새 길이에 따라 측점을 갱신합니다. `reversed_alignment()`는 진행 방향을 바꿉니다. 재생성이 필요한 저장 코리더 표면이나 크로스오버 기하는 새 모델에 맞춰 다시 계산합니다.
 
 ## 선형 제원표

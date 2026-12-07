@@ -297,7 +297,7 @@ class ProfileViewRenderer:
         if depth_labels:
             selected_depth = tuple(
                 label for label in depth_labels
-                if station_range is None or start <= label.start_station < label.end_station <= end
+                if station_range is None or start <= label.start_station <= label.end_station <= end
             )
             scene = DepthLabelRenderer.render_multiple(scene, selected_depth, profiles, style.vertical_exaggeration)
         if projections:

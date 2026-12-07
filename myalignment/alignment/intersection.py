@@ -401,3 +401,27 @@ def intersection_stations(a: AlignmentEntity, b: AlignmentEntity) -> list[float]
         return [sa for sa, sb in _spiral_spiral_stations(a, b)
                 if a.point_at(sa).distance_to(b.point_at(sb)) <= _DISTANCE_EPS]
     raise TypeError(f"지원하지 않는 Entity 조합: {type(a).__name__}, {type(b).__name__}")
+
+
+def _intersection_station_pairs(a: AlignmentEntity, b: AlignmentEntity) -> Iterator[tuple[float, float]]:
+    """교차를 일으킨 요소 쌍에서 각각의 측점을 얻는다."""
+    if isinstance(b, SpiralEntity):
+        if isinstance(a, SpiralEntity):
+            for sa, sb in _spiral_spiral_stations(a, b):
+                if a.point_at(sa).distance_to(b.point_at(sb)) <= _DISTANCE_EPS:
+                    yield sa, sb
+            return
+        if isinstance(a, ArcEntity):
+            for sb in _arc_spiral_stations(a, b):
+                sa = _on_entity(a, b.point_at(sb))
+                if sa is not None:
+                    yield sa, sb
+            return
+        if isinstance(a, LineEntity):
+            for point, sb in intersect_ray_with_entity(a.start_coord, a.start_azimuth, b):
+                sa = _on_entity(a, point)
+                if sa is not None:
+                    yield sa, sb
+            return
+    for sa in intersection_stations(a, b):
+        yield sa, b.project(a.point_at(sa)).station

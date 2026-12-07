@@ -168,6 +168,8 @@ DxfWriter(scene).write("profile.dxf")
 
 ## 두 측점의 표고차 레이블
 
+선형 교차부에서는 `ProjectionBuilder.project_alignment_crossings_with_depth(source, target)`로 투영 객체와 수직 표고차 레이블을 한 번에 생성할 수 있습니다. 반환된 두 목록을 `ProfileViewRenderer.render()`의 `projections=`와 `depth_labels=`에 전달합니다. 대상 선형의 종단 표고는 원본 선형의 교차 측점에 표시되고, 표고차는 대상 표고에서 원본 표고를 뺀 값입니다. 종단은 `source_profile=`과 `target_profile=`으로 선택할 수 있습니다. 원본 표고가 없으면 투영만 생성하고, 대상 표고가 없으면 해당 교차점을 건너뜁니다.
+
 `DepthLabel`은 같은 종단의 두 원시 측점에서 표고를 조회합니다. 수평거리는 끝 측점에서 시작 측점을 뺀 값이고, 평균 구배는 표고차를 수평거리로 나눈 값입니다. `summary()`의 구배는 소수 비율이고 `evaluate()`의 구배는 부호를 포함한 백분율 문자열입니다. 수직 과장은 도면의 Y 좌표와 텍스트 높이에만 적용됩니다.
 
 ```python

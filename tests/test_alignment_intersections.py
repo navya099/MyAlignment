@@ -10,6 +10,7 @@ from myalignment.enitity.arc_entity import ArcEntity
 from myalignment.enitity.entity_collection import AlignmentEntityCollection
 from myalignment.enitity.spiral_entity import SpiralEntity
 from myalignment.enum.spiraltype import SpiralType
+from myalignment.profile import Profile
 from myalignment.utils.curvedirection import CurveDirection
 
 
@@ -177,3 +178,31 @@ def test_spiral_ray_near_tangent_keeps_both_confirmed_crossings():
     assert hits[0][1] < station < hits[1][1]
     for p, _ in hits:
         assert dx * (p.y - origin.y) - dy * (p.x - origin.x) == pytest.approx(0, abs=1e-12)
+
+
+def test_crossing_reports_both_raw_stations_and_profile_elevations():
+    ground = Profile.from_points([(100, 1), (110, 1)])
+    design = Profile.from_pvis([(100, 10), (110, 20)])
+    source = Alignment.from_pi_coords([(0, 0), (10, 0)], start_station=100, profiles=[ground, design])
+    source = source.add_station_equation(103, 500)
+    target = Alignment.from_pi_coords([(5, -2), (5, 8)], start_station=200, profiles=[
+        Profile.from_points([(200, 30), (210, 40)]),
+    ])
+    hit, = source.intersections_with_elevations(target)
+    assert (hit.point.x, hit.point.y) == pytest.approx((5, 0))
+    assert (hit.source_station, hit.target_station) == pytest.approx((105, 202))
+    assert (hit.source_elevation, hit.target_elevation) == pytest.approx((15, 32))
+    partial = Profile.from_points([(203, 1), (210, 1)])
+    hit, = source.intersections_with_elevations(target, source_profile=ground, target_profile=partial)
+    assert hit.source_elevation == pytest.approx(1)
+    assert hit.target_elevation is None
+
+
+def test_target_can_pass_through_one_xy_at_multiple_stations():
+    source = Alignment.from_pi_coords([(-1, 0), (1, 0)])
+    target = Alignment.from_pi_coords([(-5, -5), (5, 5), (5, -5), (-5, 5)])
+    hits = source.intersections_with_elevations(target)
+    assert len(hits) == 2
+    assert [hit.source_station for hit in hits] == pytest.approx([1, 1])
+    assert [hit.target_station for hit in hits] == pytest.approx([50**0.5, 10 + 3 * 50**0.5])
+    assert all(hit.source_elevation is None and hit.target_elevation is None for hit in hits)

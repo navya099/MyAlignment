@@ -6,12 +6,14 @@ from typing import TYPE_CHECKING, Protocol
 
 from cadgeom import Point2d
 
+from myalignment.profile.depth_label import DepthLabel
 from myalignment.profile.projection_object_type import ProjectionObjectType as Kind
 from myalignment.profile.projection_style import ProjectionStyle
 from myalignment.profile.view_projection import ProfileViewProjection, ProjectedPoint
 
 if TYPE_CHECKING:
     from myalignment.alignment.alignment import Alignment
+    from myalignment.profile.depth_label_style import DepthLabelStyle
     from myalignment.featureline.feature_line import FeatureLine
     from myalignment.profile.profile import Profile
     from myalignment.structure.structure import Structure
@@ -105,6 +107,31 @@ class ProjectionBuilder:
             for station in sorted({point.station for point in main_alignment.intersection_with(cross_alignment)})
             if profile.start_station <= station <= profile.end_station
         ]
+
+    @classmethod
+    def project_alignment_crossings_with_depth(
+        cls, main_alignment: Alignment, cross_alignment: Alignment, *,
+        source_profile: Profile | None = None, target_profile: Profile | None = None,
+        style: ProjectionStyle | None = None, depth_style: DepthLabelStyle | None = None,
+    ) -> tuple[list[ProfileViewProjection], list[DepthLabel]]:
+        """대상 종단 표고를 원본 측점에 투영하고 두 표고가 있는 곳에 표고차를 만든다."""
+        style = _style(style, ProjectionStyle.alignment_style, Kind.ALIGNMENT)
+        projections, labels = [], []
+        for hit in main_alignment.intersections_with_elevations(
+            cross_alignment, source_profile=source_profile, target_profile=target_profile,
+        ):
+            station = hit.source_station
+            if hit.target_elevation is None:
+                continue
+            projections.append(ProfileViewProjection(
+                cross_alignment, cross_alignment.name or "CrossAlignment", station, station,
+                hit.target_elevation, style=style,
+            ))
+            if hit.source_elevation is not None:
+                labels.append(DepthLabel.vertical(
+                    station, hit.source_elevation, hit.target_elevation, style=depth_style,
+                ))
+        return projections, labels
 
     @classmethod
     def project_point(

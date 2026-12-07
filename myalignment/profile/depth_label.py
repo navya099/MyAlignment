@@ -25,10 +25,24 @@ class DepthLabel:
     label_style: DepthLabelStyle = field(default_factory=DepthLabelStyle.standard)
     profile_name: str = ""
 
+    _vertical_elevations: tuple[float, float] | None = field(default=None, kw_only=True, repr=False)
+
+    @classmethod
+    def vertical(
+        cls, station: float, source_elevation: float, target_elevation: float, *,
+        style: DepthLabelStyle | None = None,
+    ) -> DepthLabel:
+        """같은 뷰 측점에 놓인 두 표고의 차이를 표시한다."""
+        return cls(station, station, style if style is not None else DepthLabelStyle.minimal(),
+                   _vertical_elevations=(source_elevation, target_elevation))
+
     def __post_init__(self):
         if not (math.isfinite(self.start_station) and math.isfinite(self.end_station)):
             raise ValueError("start_station and end_station must be finite")
-        if self.end_station <= self.start_station:
+        if self._vertical_elevations is not None:
+            if self.end_station != self.start_station or not all(map(math.isfinite, self._vertical_elevations)):
+                raise ValueError("vertical depth requires one station and two finite elevations")
+        elif self.end_station <= self.start_station:
             raise ValueError("end_station must be greater than start_station")
 
     def evaluate(self, profiles: Sequence[Profile]) -> dict[str, str]:
@@ -36,7 +50,7 @@ class DepthLabel:
         return self._format_fields(self.summary(profiles))
 
     @staticmethod
-    def _format_fields(values: dict[str, float]) -> dict[str, str]:
+    def _format_fields(values: dict[str, float | None]) -> dict[str, str]:
         if not values:
             return {}
         return {
@@ -45,24 +59,27 @@ class DepthLabel:
             "Start Elevation": f"{values['start_elevation']:.3f}",
             "End Elevation": f"{values['end_elevation']:.3f}",
             "Elevation Difference": f"{values['delta_elevation']:+.3f}",
-            "Grade": f"{values['grade']:+.2%}",
+            "Grade": f"{values['grade']:+.2%}" if values["grade"] is not None else "—",
             "Distance": f"{values['distance']:.2f}",
         }
 
-    def summary(self, profiles: Sequence[Profile]) -> dict[str, float]:
+    def summary(self, profiles: Sequence[Profile]) -> dict[str, float | None]:
         """두 측점과 표고, 표고차, 거리, 구배를 반환한다.
 
         구배는 표고차를 측점 차로 나눈 소수 비율이다. 종단이 없거나
         두 측점 중 하나의 표고를 조회할 수 없으면 빈 딕셔너리를 반환한다.
         """
-        profile = StationElevationLabel._find_profile(profiles, self.profile_name)
-        if profile is None:
-            return {}
-        try:
-            start_elevation = profile.elevation_at(self.start_station)
-            end_elevation = profile.elevation_at(self.end_station)
-        except ValueError:
-            return {}
+        if self._vertical_elevations is not None:
+            start_elevation, end_elevation = self._vertical_elevations
+        else:
+            profile = StationElevationLabel._find_profile(profiles, self.profile_name)
+            if profile is None:
+                return {}
+            try:
+                start_elevation = profile.elevation_at(self.start_station)
+                end_elevation = profile.elevation_at(self.end_station)
+            except ValueError:
+                return {}
 
         distance = self.end_station - self.start_station
         delta = end_elevation - start_elevation
@@ -73,7 +90,7 @@ class DepthLabel:
             "end_elevation": end_elevation,
             "delta_elevation": delta,
             "distance": distance,
-            "grade": delta / distance,
+            "grade": delta / distance if distance else None,
         }
 
     def with_style(self, style: DepthLabelStyle) -> DepthLabel:
