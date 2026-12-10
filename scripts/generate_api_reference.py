@@ -11,6 +11,7 @@ import mkdocs_gen_files
 PUBLIC_FUNCTIONS = {
     "myalignment.assembly.custom.pkt.load_pkt",
     "myalignment.assembly.custom.pkt_export.export_pkt",
+    "myalignment.assembly.custom.pkt_geometry_export.export_subassembly_pkt",
     "myalignment.utils.coordinate_utils.convert_coordinates",
 }
 

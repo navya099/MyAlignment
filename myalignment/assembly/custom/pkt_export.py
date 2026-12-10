@@ -109,16 +109,23 @@ def export_pkt(
                     _update_documents(workflow, catalog, values)
                     updated = {atc: catalog.toxml(encoding="utf-8"), xaml: workflow.toxml(encoding="utf-8")}
 
-            with TemporaryDirectory(dir=destination.parent) as temporary:
-                output = Path(temporary) / "export.pkt"
-                with ZipFile(output, "w") as archive:
-                    archive.comment = source.comment
-                    for info in source.infolist():
-                        if info.filename in updated:
-                            archive.writestr(copy(info), updated[info.filename])
-                        else:
-                            with source.open(info) as reader, archive.open(copy(info), "w") as writer:
-                                copyfileobj(reader, writer)
-                output.replace(destination)
+            _write_package(source, destination, updated)
     except (BadZipFile, ET.ParseError, ExpatError) as error:
         raise ValueError(f"Invalid PKT package: {error}") from error
+
+
+def _write_package(source, destination, updated, *, old_stem="", new_stem=""):
+    with TemporaryDirectory(dir=destination.parent) as temporary:
+        output = Path(temporary) / "export.pkt"
+        with ZipFile(output, "w") as archive:
+            archive.comment = source.comment
+            for info in source.infolist():
+                target = copy(info)
+                if old_stem and target.filename.startswith(old_stem + "."):
+                    target.filename = new_stem + target.filename[len(old_stem):]
+                if info.filename in updated:
+                    archive.writestr(target, updated[info.filename])
+                else:
+                    with source.open(info) as reader, archive.open(target, "w") as writer:
+                        copyfileobj(reader, writer)
+        output.replace(destination)

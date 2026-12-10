@@ -142,3 +142,44 @@ def test_export_keeps_destination_on_failure(tmp_path):
     assert output.read_bytes() == b"existing data"
     with pytest.raises(ValueError, match="distinct"):
         export_pkt(template, template, parameters={"Width": 8})
+
+
+def test_export_subassembly_codes_and_parameters(tmp_path):
+    from myalignment.assembly.codes import PointCode, ShapeCode
+    from myalignment.assembly.custom import CustomSubassemblyBuilder, export_subassembly_pkt
+
+    catalog = CATALOG.replace('<Tool Name="Fixture">', '<Tool Name="Fixture"><ItemID idValue="original"/>'
+                              '<Properties><ItemName>Fixture</ItemName></Properties>').replace(
+                                  '</AeccDbSubassembly>', '<Params/></AeccDbSubassembly>')
+    members = "".join(f'<x:Property Name="{name}" Type="InOutArgument(x:Double)"/>'
+                      for name in ('Geometry', 'SubassemblyErrorCenter', 'SubassemblyRunMode', 'Side'))
+    workflow = ACTIVITY.replace('</x:Members>', members + '</x:Members>')
+    template = tmp_path / "template.pkt"
+    with ZipFile(template, "w") as archive:
+        archive.writestr("fixture.atc", catalog)
+        archive.writestr("fixture.xaml", workflow)
+        archive.writestr("fixture.cfg", "metadata")
+    model = (CustomSubassemblyBuilder().with_side(0).with_parameter("Width", 8)
+             .add_point(PointCode.EDGE, "-Width/2", "0")
+             .add_point(PointCode.EDGE, "Width/2", "0")
+             .add_point(PointCode.EDGE, "Width/2", "-0.6")
+             .add_point(PointCode.EDGE, "-Width/2", "-0.6")
+             .add_link(0, 1, LinkCode.TOP).add_link(1, 2, LinkCode.SLOPE)
+             .add_link(2, 3, LinkCode.DATUM).add_link(3, 0, LinkCode.SLOPE)
+             .add_shape("Pavement", (0, 1, 2, 3), ShapeCode.PAVEMENT).build())
+    destination = tmp_path / "coded.pkt"
+    export_subassembly_pkt(model, template, destination, class_name="MyAlignment_Coded")
+    with ZipFile(destination) as archive:
+        catalog_name, = (name for name in archive.namelist() if name.endswith(".atc"))
+        atc = ET.fromstring(archive.read(catalog_name))
+        assert atc.findtext(".//DotNetClass") == "Subassembly.MyAlignment_Coded"
+        assert atc.findtext(".//Params/Width") == "8"
+        assert atc.find(".//ItemID").get("idValue") != "original"
+        xaml = ET.fromstring(archive.read(atc.find(".//DotNetClass").get("Assembly")))
+        assert archive.read(catalog_name.removesuffix(".atc") + ".cfg") == b"metadata"
+    assert xaml.get("{clr-namespace:}Subassembly.Width") == "8"
+    shape, = (e for e in xaml.iter() if e.tag.endswith("}CreateShape"))
+    assert shape.get("Links") == "L1,L2,L3,L4"
+    assert any((e.text or "").strip() == "Pavement" for e in shape.iter())
+    assert any((e.text or "").strip() == "[-Width/2]" for e in xaml.iter())
+    assert [e.get("LinkNumber") for e in xaml.iter() if e.tag.endswith("}CreateLink")] == ["L1", "L2", "L3", "L4"]

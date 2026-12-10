@@ -1,0 +1,199 @@
+"""Export coded linear cross-section geometry as an independent PKT."""
+from __future__ import annotations
+
+from pathlib import Path
+import re
+from uuid import uuid4
+from xml.dom import minidom
+from xml.etree import ElementTree as ET
+from xml.parsers.expat import ExpatError
+from zipfile import BadZipFile
+
+from .custom_subassembly import CustomSubassembly
+from .pkt import UnsupportedPktError, _formula, _open_package, _package_parts, _xml_bytes
+from .pkt_export import _DEFAULT_NS, _DEFAULT_PREFIX, _elements, _write_package
+from ..parameter.parameter_type import ParameterType
+
+_PROPERTIES = {"Geometry", "SubassemblyErrorCenter", "SubassemblyRunMode", "Side"}
+_NAMESPACES = {
+    "xmlns:x": "http://schemas.microsoft.com/winfx/2006/xaml",
+    "xmlns:this": "clr-namespace:",
+    "xmlns:maSac": "clr-namespace:Autodesk.SubassemblyComposer.ActivityLibrary;assembly=Subassembly.ActivityLibrary",
+    "xmlns:scg": "clr-namespace:System.Collections.Generic;assembly=mscorlib",
+}
+_ACTIVITY_BASE = {
+    "Geometry": "[Geometry]",
+    "SubassemblyErrorCenter": "[SubassemblyErrorCenter]",
+    "SubassemblyRunMode": "[SubassemblyRunMode]",
+    "ShowErrors": "True",
+}
+
+
+def _add(doc, parent, tag, text=None, **attributes):
+    child = doc.createElement(tag)
+    for key, value in attributes.items():
+        child.setAttribute(key, value)
+    if text is not None:
+        child.appendChild(doc.createTextNode(text))
+    parent.appendChild(child)
+    return child
+
+
+def _only(node, tag):
+    matches = node.getElementsByTagName(tag)
+    if len(matches) != 1:
+        raise UnsupportedPktError(f"Expected one PKT template element {tag}")
+    return matches[0]
+
+
+def _clear(node):
+    for child in list(node.childNodes):
+        node.removeChild(child)
+
+
+def _code(doc, activity, prop, label):
+    if not isinstance(label, str) or not label.strip() or label.startswith(("[", "{")):
+        raise UnsupportedPktError(f"Unsupported PKT code {label!r}")
+    node = _add(doc, activity, activity.tagName + "." + prop)
+    values = _add(doc, node, "scg:List", **{"x:TypeArguments": "InArgument(x:String)"})
+    _add(doc, values, "InArgument", label, **{"x:TypeArguments": "x:String"})
+
+
+def _catalog(doc, class_name, stem, parameters):
+    tool = _only(doc, "Tool")
+    for node in doc.getElementsByTagName("ItemID"):
+        node.setAttribute("idValue", "{" + str(uuid4()) + "}")
+    tool.setAttribute("Name", class_name)
+    name = _only(tool, "ItemName")
+    _clear(name)
+    name.appendChild(doc.createTextNode(class_name))
+    entry = _only(tool, "DotNetClass")
+    _clear(entry)
+    entry.appendChild(doc.createTextNode("Subassembly." + class_name))
+    entry.setAttribute("Assembly", stem + ".xaml")
+    params = _only(tool, "Params")
+    _clear(params)
+    for key, value in parameters.items():
+        _add(doc, params, key, str(value), DataType="double", TypeInfo="16",
+             DisplayName=key, Description=key)
+
+
+def _shape_links(definition, shape):
+    """The validated ring may be supplied as an unordered collection of links."""
+    first, *rest = shape.link_indices
+    ordered = [first]
+    vertex = definition.links[first].end_index
+    while rest:
+        index = next(i for i in rest if vertex in
+                     (definition.links[i].start_index, definition.links[i].end_index))
+        rest.remove(index)
+        link = definition.links[index]
+        vertex = link.end_index if link.start_index == vertex else link.start_index
+        ordered.append(index)
+    return [f"L{index + 1}" for index in ordered]
+
+
+def _workflow(doc, definition, parameters):
+    root = doc.documentElement
+    for attribute, namespace in _NAMESPACES.items():
+        if root.hasAttribute(attribute) and root.getAttribute(attribute) != namespace:
+            raise UnsupportedPktError(f"Unexpected PKT template namespace {attribute}")
+        root.setAttribute(attribute, namespace)
+    members = _only(doc, "x:Members")
+    if {node.getAttribute("Name") for node in _elements(members)} & _PROPERTIES != _PROPERTIES:
+        raise UnsupportedPktError("PKT template is missing standard workflow inputs")
+    for child in _elements(members):
+        if child.getAttribute("Name") not in _PROPERTIES:
+            members.removeChild(child)
+    for attribute in list(root.attributes.values()):
+        if attribute.namespaceURI == _DEFAULT_NS and attribute.localName.startswith(_DEFAULT_PREFIX):
+            root.removeAttributeNode(attribute)
+    root.setAttributeNS(_DEFAULT_NS, "this:Subassembly.Side", '[new EnumType(-1, "None", "Side")]')
+    for key, value in parameters.items():
+        _add(doc, members, "x:Property", Name=key, Type="InArgument(x:Double)")
+        root.setAttributeNS(_DEFAULT_NS, "this:Subassembly." + key, str(value))
+
+    charts = [child for child in _elements(root) if child.tagName == "Flowchart"]
+    if len(charts) != 1:
+        raise UnsupportedPktError("Expected a Subassembly Composer root Flowchart")
+    chart = charts[0]
+    _clear(chart)
+    start = _add(doc, chart, "Flowchart.StartNode")
+    _add(doc, start, "x:Reference", "__ReferenceID0")
+    step = _add(doc, chart, "FlowStep", **{"x:Name": "__ReferenceID0"})
+    activity_id = 0
+
+    def activity(tag, name, **attrs):
+        nonlocal step, activity_id
+        if activity_id:
+            step = _add(doc, _add(doc, step, "FlowStep.Next"), "FlowStep")
+        activity_id += 1
+        return _add(doc, step, "maSac:" + tag, DisplayName=name, ActivityId=str(activity_id), **_ACTIVITY_BASE, **attrs)
+
+    for i, point in enumerate(definition.points, 1):
+        node = activity("CreatePoint", f"P{i}", PointNumber=f"P{i}", Positioning="DeltaXAndDeltaY",
+                        FromPoint="{x:Null}", Side="[Side]", ApplyAOR="False", AutoLink="False")
+        args = _add(doc, node, "maSac:CreatePoint.Arguments")
+        for key, expr in (("DeltaX1", point.x_expr), ("DeltaY1", point.z_expr)):
+            formula = _formula(expr, parameters)
+            _add(doc, args, "InArgument", f"[{formula}]", **{"x:Key": key, "x:TypeArguments": "x:Double"})
+        _code(doc, node, "PointCodes", point.code.value)
+
+    for i, link in enumerate(definition.links, 1):
+        node = activity("CreateLink", f"L{i}", LinkNumber=f"L{i}", IsEnabled="True", ApplyAOR="False",
+                        StartPoint=f"P{link.start_index + 1}", EndPoint=f"P{link.end_index + 1}")
+        _code(doc, node, "LinkCodes", link.code.value)
+
+    for i, shape in enumerate(definition.shapes, 1):
+        links = _shape_links(definition, shape)
+        node = activity("CreateShape", f"S{i}", ShapeNumber=f"S{i}", Links=",".join(links))
+        names = _add(doc, node, "maSac:CreateShape.ComponentNames")
+        for link in links:
+            _add(doc, names, "x:String", link)
+        _code(doc, node, "ShapeCodes", shape.shape_code.value)
+
+
+def export_subassembly_pkt(
+    subassembly: CustomSubassembly, template: str | Path, destination: str | Path, *,
+    class_name: str, member: str | None = None,
+) -> None:
+    """Export a centered CustomSubassembly with point/link/shape codes and numeric inputs."""
+    template, destination = Path(template), Path(destination)
+    if template.resolve() == destination.resolve():
+        raise ValueError("PKT export requires a destination distinct from its template")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", class_name):
+        raise ValueError("class_name must be an ASCII identifier")
+    if subassembly.side != 0 or subassembly.has_station_binding:
+        raise UnsupportedPktError("Only centered PKT geometry without station bindings is supported")
+    definition = subassembly.geometry_def
+    if definition is None or any(
+        link.shape_code is not None and not any(i in shape.link_indices for shape in definition.shapes)
+        for i, link in enumerate(definition.links)
+    ):
+        raise UnsupportedPktError("Define shape boundaries explicitly to export their codes")
+    parameters = {}
+    for param in subassembly.param_set:
+        if (param.param_type is not ParameterType.INPUT or type(param.current) not in (int, float)
+                or param.name in _PROPERTIES or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", param.name)
+                or param.min_value is not None or param.max_value is not None or param.options):
+            raise UnsupportedPktError(f"Unsupported PKT input {param.name!r}")
+        parameters[param.name] = param.current
+    subassembly.generate_geometry()
+    try:
+        with _open_package(template, member) as source:
+            _, atc, xaml = _package_parts(source)
+            if any(entry.lower().endswith(".dll") for entry in source.namelist()):
+                raise UnsupportedPktError("Use a Subassembly Composer template without a compiled DLL")
+            if (len(set(source.namelist())) != len(source.namelist())
+                    or atc != Path(atc).name or xaml != Path(xaml).name
+                    or Path(atc).stem != Path(xaml).stem):
+                raise UnsupportedPktError("Expected unique template parts with a shared ATC/XAML name")
+            stem = uuid4().hex
+            with minidom.parseString(_xml_bytes(source, atc)) as catalog:
+                with minidom.parseString(_xml_bytes(source, xaml)) as workflow:
+                    _catalog(catalog, class_name, stem, parameters)
+                    _workflow(workflow, definition, parameters)
+                    updated = {atc: catalog.toxml(encoding="utf-8"), xaml: workflow.toxml(encoding="utf-8")}
+            _write_package(source, destination, updated, old_stem=Path(atc).stem, new_stem=stem)
+    except (BadZipFile, ET.ParseError, ExpatError, SyntaxError) as error:
+        raise ValueError(f"Invalid PKT template or formula: {error}") from error

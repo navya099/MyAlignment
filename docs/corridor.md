@@ -538,6 +538,12 @@ assert wider.param_set.outputs()["crossfall_percent"] == -2.0
 
 ZIP에서 PKT를 골라 수정할 때는 `member="일반철도노반(확장용)-0.1.pkt"` 같이 멤버를 지정합니다. 카탈로그 ID, 워크플로, 나머지 파일의 내용은 템플릿에서 가져옵니다. 내보낸 기본값을 Civil 3D에서 확인할 때는 기존 코리더의 타깃이나 입력값이 기본값을 덮어쓰지 않는 별도 시험 도면을 사용합니다.
 
+### 새 클래스의 PKT 내보내기
+
+`myalignment.assembly.custom.export_subassembly_pkt(subassembly, "template.pkt", "coded.pkt", class_name="MyAlignment_Coded")`는 중앙 배치용 `CustomSubassembly`의 점·직선 링크·닫힌 형상과 코드를 내보냅니다. 입력 파라미터는 숫자 기본값으로, 좌표 수식은 해당 입력을 참조하는 산술식으로 기록합니다. 템플릿은 DLL이 없는 Subassembly Composer PKT를 사용합니다. 새 파일에는 새 카탈로그 ID와 구성요소 ID가 부여됩니다.
+
+Civil 3D에서 시험용 직사각형 PKT 두 개로 점·링크·쉐이프 코드 표시를 확인했고, 매개변수 시험판에서 폭과 두께를 편집해 형상을 갱신했습니다. 현재 가져오기 API는 점과 직선 링크를 지원합니다.
+
 ## 중력식 관망
 
 `PipeNetworkBuilder`에 맨홀과 기타 관망 구조물을 추가하고, 구조물 이름이나 ID로 직선 관로를 연결합니다. 위치는 `Point2d` 또는 선형의 원시 측점과 횡거로 지정합니다. 원시 측점으로 입력할 때는 `with_alignment(alignment)`에 선형 객체를 전달합니다. 관들만 만나는 접속점은 `add_null_structure()`로 추가합니다.
