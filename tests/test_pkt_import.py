@@ -183,3 +183,18 @@ def test_export_subassembly_codes_and_parameters(tmp_path):
     assert any((e.text or "").strip() == "Pavement" for e in shape.iter())
     assert any((e.text or "").strip() == "[-Width/2]" for e in xaml.iter())
     assert [e.get("LinkNumber") for e in xaml.iter() if e.tag.endswith("}CreateLink")] == ["L1", "L2", "L3", "L4"]
+    wf = "{http://schemas.microsoft.com/netfx/2009/xaml/activities}"
+    x = "{http://schemas.microsoft.com/winfx/2006/xaml}"
+    sap = "{http://schemas.microsoft.com/netfx/2009/xaml/activities/presentation}"
+    chart = xaml.find(wf + "Flowchart")
+    steps = list(chart.iter(wf + "FlowStep"))
+    ids = [step.get(x + "Name") for step in steps]
+    assert len(ids) == len(set(ids)) == 9
+    assert chart.find(wf + "Flowchart.StartNode/" + x + "Reference").text == ids[0]
+    assert [ref.text for ref in chart.findall(x + "Reference")] == ids[1:]
+    for owner in [chart, *steps]:
+        state = owner.find(sap + "WorkflowViewStateService.ViewState")
+        keys = {node.get(x + "Key") for node in state.iter()}
+        assert {"ShapeLocation", "ShapeSize"} <= keys
+        assert ("ConnectorLocation" in keys) == (owner is not steps[-1])
+    assert shape.find(sap + "WorkflowViewStateService.ViewState") is not None

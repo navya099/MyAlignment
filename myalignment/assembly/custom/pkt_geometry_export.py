@@ -20,6 +20,9 @@ _NAMESPACES = {
     "xmlns:this": "clr-namespace:",
     "xmlns:maSac": "clr-namespace:Autodesk.SubassemblyComposer.ActivityLibrary;assembly=Subassembly.ActivityLibrary",
     "xmlns:scg": "clr-namespace:System.Collections.Generic;assembly=mscorlib",
+    "xmlns:av": "http://schemas.microsoft.com/winfx/2006/xaml/presentation",
+    "xmlns:sap": "http://schemas.microsoft.com/netfx/2009/xaml/activities/presentation",
+    "xmlns:mc": "http://schemas.openxmlformats.org/markup-compatibility/2006",
 }
 _ACTIVITY_BASE = {
     "Geometry": "[Geometry]",
@@ -93,12 +96,22 @@ def _shape_links(definition, shape):
     return [f"L{index + 1}" for index in ordered]
 
 
+def _view_state(doc, owner, entries):
+    state = _add(doc, owner, "sap:WorkflowViewStateService.ViewState")
+    values = _add(doc, state, "scg:Dictionary", **{"x:TypeArguments": "x:String, x:Object"})
+    for tag, key, value in entries:
+        _add(doc, values, tag, value, **{"x:Key": key})
+
+
 def _workflow(doc, definition, parameters):
     root = doc.documentElement
     for attribute, namespace in _NAMESPACES.items():
         if root.hasAttribute(attribute) and root.getAttribute(attribute) != namespace:
             raise UnsupportedPktError(f"Unexpected PKT template namespace {attribute}")
         root.setAttribute(attribute, namespace)
+    ignorable = root.getAttribute("mc:Ignorable").split()
+    if "sap" not in ignorable:
+        root.setAttribute("mc:Ignorable", " ".join((*ignorable, "sap")))
     members = _only(doc, "x:Members")
     if {node.getAttribute("Name") for node in _elements(members)} & _PROPERTIES != _PROPERTIES:
         raise UnsupportedPktError("PKT template is missing standard workflow inputs")
@@ -117,7 +130,23 @@ def _workflow(doc, definition, parameters):
     if len(charts) != 1:
         raise UnsupportedPktError("Expected a Subassembly Composer root Flowchart")
     chart = charts[0]
+    variables = [variable.cloneNode(True) for child in _elements(chart)
+                 if child.tagName == "Flowchart.Variables" for variable in _elements(child)
+                 if variable.tagName == "Variable" and variable.getAttribute("Modifiers") == "ReadOnly"
+                 and variable.getAttribute("x:TypeArguments") == "asw:EnumType"]
     _clear(chart)
+    if variables:
+        collection = _add(doc, chart, "Flowchart.Variables")
+        for variable in variables:
+            collection.appendChild(variable)
+    total = len(definition.points) + len(definition.links) + len(definition.shapes)
+    chart.setAttribute("sap:VirtualizedContainerService.HintSize", f"614,{max(636, 150 + total * 62)}")
+    _view_state(doc, chart, (
+        ("x:Boolean", "IsExpanded", "False"),
+        ("av:Point", "ShapeLocation", "270,2.5"),
+        ("av:Size", "ShapeSize", "60,75"),
+        ("av:PointCollection", "ConnectorLocation", "300,77.5 300,119"),
+    ))
     start = _add(doc, chart, "Flowchart.StartNode")
     _add(doc, start, "x:Reference", "__ReferenceID0")
     step = _add(doc, chart, "FlowStep", **{"x:Name": "__ReferenceID0"})
@@ -126,9 +155,17 @@ def _workflow(doc, definition, parameters):
     def activity(tag, name, **attrs):
         nonlocal step, activity_id
         if activity_id:
-            step = _add(doc, _add(doc, step, "FlowStep.Next"), "FlowStep")
+            step = _add(doc, _add(doc, step, "FlowStep.Next"), "FlowStep",
+                        **{"x:Name": f"__ReferenceID{activity_id}"})
         activity_id += 1
-        return _add(doc, step, "maSac:" + tag, DisplayName=name, ActivityId=str(activity_id), **_ACTIVITY_BASE, **attrs)
+        y = 119 + (activity_id - 1) * 62
+        state = [("av:Point", "ShapeLocation", f"200,{y}"), ("av:Size", "ShapeSize", "200,22")]
+        if activity_id < total:
+            state.append(("av:PointCollection", "ConnectorLocation", f"300,{y+22} 300,{y+62}"))
+        _view_state(doc, step, state)
+        node = _add(doc, step, "maSac:" + tag, DisplayName=name, ActivityId=str(activity_id),
+                    **_ACTIVITY_BASE, **attrs, **{"sap:VirtualizedContainerService.HintSize": "200,22"})
+        return node
 
     for i, point in enumerate(definition.points, 1):
         node = activity("CreatePoint", f"P{i}", PointNumber=f"P{i}", Positioning="DeltaXAndDeltaY",
@@ -151,6 +188,12 @@ def _workflow(doc, definition, parameters):
         for link in links:
             _add(doc, names, "x:String", link)
         _code(doc, node, "ShapeCodes", shape.shape_code.value)
+
+    for step_index in range(1, total):
+        _add(doc, chart, "x:Reference", f"__ReferenceID{step_index}")
+    for node in doc.getElementsByTagName("*"):
+        if node.tagName in {"maSac:CreatePoint", "maSac:CreateLink", "maSac:CreateShape"}:
+            _view_state(doc, node, (("x:Boolean", "IsExpanded", "True"),))
 
 
 def export_subassembly_pkt(
