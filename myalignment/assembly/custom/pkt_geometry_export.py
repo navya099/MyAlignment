@@ -9,7 +9,7 @@ from xml.etree import ElementTree as ET
 from xml.parsers.expat import ExpatError
 from zipfile import BadZipFile
 
-from ._pkt_geometry import PktSubassembly
+from ._pkt_geometry import PktConditionalSubassembly, PktSubassembly
 from .custom_subassembly import CustomSubassembly
 from .pkt import UnsupportedPktError, _formula, _open_package, _package_parts, _xml_bytes
 from .pkt_export import _DEFAULT_NS, _DEFAULT_PREFIX, _elements, _write_package
@@ -83,17 +83,20 @@ def _catalog(doc, class_name, stem, parameters):
 
 
 def _shape_links(definition, shape):
-    """The validated ring may be supplied as an unordered collection of links."""
-    first, *rest = shape.link_indices
-    ordered = [first]
-    vertex = definition.links[first].end_index
-    while rest:
-        index = next(i for i in rest if vertex in
-                     (definition.links[i].start_index, definition.links[i].end_index))
-        rest.remove(index)
-        link = definition.links[index]
-        vertex = link.end_index if link.start_index == vertex else link.start_index
-        ordered.append(index)
+    """Order each validated boundary ring independently."""
+    remaining = list(shape.link_indices)
+    ordered = []
+    while remaining:
+        first = remaining.pop(0)
+        ordered.append(first)
+        start, vertex = definition.links[first].start_index, definition.links[first].end_index
+        while vertex != start:
+            index = next(i for i in remaining if vertex in
+                         (definition.links[i].start_index, definition.links[i].end_index))
+            remaining.remove(index)
+            link = definition.links[index]
+            vertex = link.end_index if link.start_index == vertex else link.start_index
+            ordered.append(index)
     return [f"L{index + 1}" for index in ordered]
 
 
@@ -209,7 +212,9 @@ def export_subassembly_pkt(
         raise ValueError("class_name must be an ASCII identifier")
     if subassembly.side != 0 or subassembly.has_station_binding:
         raise UnsupportedPktError("Only centered PKT geometry without station bindings is supported")
-    if isinstance(subassembly, PktSubassembly) and (subassembly.operations or subassembly.pkt_targets):
+    if isinstance(subassembly, PktConditionalSubassembly) or (
+        isinstance(subassembly, PktSubassembly) and (subassembly.operations or subassembly.pkt_targets)
+    ):
         raise UnsupportedPktError("Exporting PKT reference geometry and targets is unsupported")
     definition = subassembly.geometry_def
     if definition is None or any(

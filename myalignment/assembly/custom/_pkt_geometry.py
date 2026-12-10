@@ -1,9 +1,12 @@
 """Evaluate supported PKT reference geometry in section coordinates."""
-from dataclasses import dataclass, replace
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 import math
 
 from myalignment.assembly.custom.custom_subassembly import CustomSubassembly
-from myalignment.assembly.parameter.parameter_set import _evaluate_formula
+from myalignment.assembly.parameter.parameter_set import ParameterSet, _evaluate_formula
 from myalignment.assembly.section_context import SectionContext
 from myalignment.target.target_type import TargetType
 
@@ -103,3 +106,31 @@ class PktSubassembly(CustomSubassembly):
         section = context or SectionContext(station=self.current_station)
         section = replace(section, values={**section.values, **generated})
         return super(PktSubassembly, self)._geometry_at(params, mapping, section, origin_x, origin_z, sign)
+
+
+@dataclass(frozen=True, slots=True)
+class PktDecision:
+    condition: Callable[[ParameterSet, Callable[[PktTarget], bool]], bool]
+    when_true: PktDecision | CustomSubassembly
+    when_false: PktDecision | CustomSubassembly
+
+
+@dataclass(frozen=True, slots=True)
+class PktConditionalSubassembly(PktSubassembly):
+    decision: PktDecision = field(kw_only=True, repr=False)
+
+    def _geometry_at(self, params, mapping, context, origin_x, origin_z, sign):
+        def valid(target):
+            if context is None and mapping is None:
+                return target.preview is not None
+            reference = mapping.get(target.name) if mapping is not None else None
+            if reference is not None and reference.target_type is not TargetType.OFFSET:
+                raise ValueError(f"{target.name}: expected offset target")
+            key = reference.object_name if reference is not None else target.name
+            return context is not None and key in context.target_offsets
+
+        selected = self.decision
+        while isinstance(selected, PktDecision):
+            result = selected.condition(params, valid)
+            selected = selected.when_true if result else selected.when_false
+        return selected._geometry_at(params, mapping, context, origin_x, origin_z, sign)

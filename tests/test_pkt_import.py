@@ -276,3 +276,63 @@ def test_imports_reference_geometry_and_resolves_section_targets(tmp_path):
         model.place_at(2, 1, target_mapping=mapping, context=SectionContext(
             base_elevation=100, target_offsets={"Edge alignment": 9}, values={"Design profile": 107},
         ))
+
+
+def test_decision_selects_geometry_per_section_and_preserves_variable_assignment(tmp_path):
+    from myalignment.assembly.section_context import SectionContext
+
+    workflow = ACTIVITY[:ACTIVITY.index(" <x:Members>")] + """
+    <x:Members>
+      <x:Property Name="Width" Type="InArgument(x:Double)" />
+      <x:Property Name="Edge" Type="InArgument(asw:OffsetTarget)" />
+    </x:Members>
+    <Flowchart>
+      <Flowchart.Variables><Variable x:TypeArguments="x:Double" Name="Finish" /></Flowchart.Variables>
+      <Flowchart.StartNode><FlowStep><Sequence>
+        <sac:InternalVariableDefine VariableName="Finish" VariableType="Double">
+          <sac:InternalVariableDefine.Variable><OutArgument>[Finish]</OutArgument></sac:InternalVariableDefine.Variable>
+          <sac:InternalVariableDefine.DefaultValue><InArgument>[0]</InArgument></sac:InternalVariableDefine.DefaultValue>
+        </sac:InternalVariableDefine>
+        <sac:CreatePoint PointNumber="P1" Positioning="DeltaXAndDeltaY">
+          <sac:CreatePoint.Arguments>
+            <InArgument x:Key="DeltaX1">0</InArgument><InArgument x:Key="DeltaY1">0</InArgument>
+          </sac:CreatePoint.Arguments>
+        </sac:CreatePoint>
+      </Sequence><FlowStep.Next><FlowDecision Condition="[Edge.IsValid AndAlso Width &gt; 2]">
+        <FlowDecision.True><FlowStep><Sequence>
+          <sac:CreateAuxPoint PointNumber="AP1" Positioning="SlopeAndDeltaX">
+            <sac:CreateAuxPoint.Arguments>
+              <InArgument x:Key="DeltaX2">[Width]</InArgument><InArgument x:Key="Slope2">0</InArgument>
+              <InArgument x:Key="OffsetTarget2">[Edge]</InArgument>
+            </sac:CreateAuxPoint.Arguments>
+          </sac:CreateAuxPoint>
+          <sac:SetVariableValue>
+            <sac:SetVariableValue.VariableName><OutArgument>[Finish]</OutArgument></sac:SetVariableValue.VariableName>
+            <sac:SetVariableValue.VariableValue><InArgument>[AP1.X]</InArgument></sac:SetVariableValue.VariableValue>
+          </sac:SetVariableValue>
+        </Sequence><FlowStep.Next><x:Reference>End</x:Reference></FlowStep.Next></FlowStep></FlowDecision.True>
+        <FlowDecision.False><x:Reference>End</x:Reference></FlowDecision.False>
+      </FlowDecision></FlowStep.Next></FlowStep></Flowchart.StartNode>
+      <FlowStep x:Name="End">
+        <sac:CreatePoint PointNumber="P2" FromPoint="P1" Positioning="DeltaXAndDeltaY">
+          <sac:CreatePoint.Arguments>
+            <InArgument x:Key="DeltaX1">[finish + Width]</InArgument><InArgument x:Key="DeltaY1">0</InArgument>
+          </sac:CreatePoint.Arguments>
+        </sac:CreatePoint>
+      </FlowStep>
+    </Flowchart></Activity>
+    """
+    model = load_pkt(_package(tmp_path / "decision.pkt", workflow))
+    assembly = AssemblyBuilder().add_center(model).build()
+    assert assembly.generate_cross_section(context=SectionContext(station=10))[0][-1].x == 7
+    assert assembly.generate_cross_section(context=SectionContext(
+        station=20, target_offsets={"Edge": 5},
+    ))[0][-1].x == 12
+    assert assembly.generate_cross_section(context=SectionContext(station=30))[0][-1].x == 7
+    assert model.with_params(Width=2).generate_geometry(context=SectionContext(
+        target_offsets={"Edge": 5},
+    ))[0][-1].x == 2
+    with pytest.raises(UnsupportedPktError, match="Unsupported PKT condition"):
+        load_pkt(_package(tmp_path / "bad-decision.pkt", workflow.replace(
+            "Edge.IsValid AndAlso Width &gt; 2", "call()",
+        )))

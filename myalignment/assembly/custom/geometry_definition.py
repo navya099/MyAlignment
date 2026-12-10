@@ -36,6 +36,7 @@ class ShapeDefinition:
     name: str
     link_indices: tuple[int, ...]
     shape_code: Enum
+    allow_multiple_rings: bool = field(default=False, kw_only=True)
 
     def __post_init__(self):
         object.__setattr__(self, "link_indices", tuple(self.link_indices))
@@ -57,7 +58,10 @@ def _validate_boundary(shape, links):
         edges[link.start_index].add(link.end_index)
         edges[link.end_index].add(link.start_index)
     if len(edges) != len(shape.link_indices) or any(len(neighbors) != 2 for neighbors in edges.values()):
-        raise ValueError(f"Shape {shape.name!r} must form one closed boundary")
+        raise ValueError(f"Shape {shape.name!r} must form one closed boundary or disjoint closed rings"
+                         if shape.allow_multiple_rings else f"Shape {shape.name!r} must form one closed boundary")
+    if shape.allow_multiple_rings:
+        return
     reached = set()
     pending = [next(iter(edges))]
     while pending:

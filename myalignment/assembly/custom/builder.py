@@ -63,8 +63,10 @@ class CustomSubassemblyBuilder:
         self._links.append(LinkDefinition(start_index, end_index, code, shape_code))
         return self
 
-    def add_shape(self, name: str, link_indices: tuple[int, ...], shape_code: Enum) -> Self:
-        self._shapes.append(ShapeDefinition(name, link_indices, shape_code))
+    def add_shape(
+        self, name: str, link_indices: tuple[int, ...], shape_code: Enum, *, allow_multiple_rings: bool = False,
+    ) -> Self:
+        self._shapes.append(ShapeDefinition(name, link_indices, shape_code, allow_multiple_rings=allow_multiple_rings))
         return self
 
     def _create(self, subassembly_type=CustomSubassembly, **kwargs) -> CustomSubassembly:
