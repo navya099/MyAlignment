@@ -9,6 +9,7 @@ from xml.etree import ElementTree as ET
 from xml.parsers.expat import ExpatError
 from zipfile import BadZipFile
 
+from ._pkt_geometry import PktSubassembly
 from .custom_subassembly import CustomSubassembly
 from .pkt import UnsupportedPktError, _formula, _open_package, _package_parts, _xml_bytes
 from .pkt_export import _DEFAULT_NS, _DEFAULT_PREFIX, _elements, _write_package
@@ -208,6 +209,8 @@ def export_subassembly_pkt(
         raise ValueError("class_name must be an ASCII identifier")
     if subassembly.side != 0 or subassembly.has_station_binding:
         raise UnsupportedPktError("Only centered PKT geometry without station bindings is supported")
+    if isinstance(subassembly, PktSubassembly) and (subassembly.operations or subassembly.pkt_targets):
+        raise UnsupportedPktError("Exporting PKT reference geometry and targets is unsupported")
     definition = subassembly.geometry_def
     if definition is None or any(
         link.shape_code is not None and not any(i in shape.link_indices for shape in definition.shapes)

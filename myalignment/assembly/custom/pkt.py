@@ -1,19 +1,26 @@
-"""Import the linear point and link subset of Subassembly Composer PKT files."""
+"""Import supported Subassembly Composer PKT cross sections."""
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 from contextlib import contextmanager
 from enum import Enum
 from functools import lru_cache
 from io import BytesIO
 import math
 from pathlib import Path, PurePosixPath
+import re
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
-from myalignment.assembly.codes import LinkCode, PointCode
+from myalignment.assembly.codes import LinkCode, PointCode, ShapeCode
+from myalignment.assembly.custom._pkt_geometry import PktIntersection, PktPosition, PktSubassembly, PktTarget
 from myalignment.assembly.custom.builder import CustomSubassemblyBuilder
 from myalignment.assembly.custom.custom_subassembly import CustomSubassembly
+from myalignment.assembly.parameter.parameter import Parameter
+from myalignment.assembly.parameter.parameter_set import ParameterSet
+from myalignment.assembly.parameter.parameter_type import ParameterType
+from myalignment.target.target_type import TargetType
 
 _X = "{http://schemas.microsoft.com/winfx/2006/xaml}"
 _WF = "{http://schemas.microsoft.com/netfx/2009/xaml/activities}"
@@ -165,7 +172,35 @@ def _label(action, prop, fallback):
     return (values[0] if values else "") or fallback
 
 
-def _build(root, name):
+def _arguments(action, kind):
+    arguments = action.find(_SAC + kind + ".Arguments")
+    if arguments is None:
+        raise UnsupportedPktError(f"{kind}: missing PKT arguments")
+    values = {arg.get(_X + "Key"): (arg.text or "").strip() for arg in arguments
+              if arg.tag == _WF + "InArgument" and not len(arg)}
+    if None in values or len(values) != len(arguments):
+        raise UnsupportedPktError(f"{kind}: unsupported PKT arguments")
+    return values
+
+
+_TARGET_TYPES = {
+    "InArgument(asw:SurfaceTarget)": TargetType.SURFACE,
+    "InArgument(asw:ElevationTarget)": TargetType.ELEVATION,
+    "InArgument(asw:OffsetTarget)": TargetType.OFFSET,
+}
+
+
+def _target_argument(values, key, kind, targets):
+    argument = values.get(key, "")
+    if argument in _NULL:
+        return None
+    target = targets.get(argument[1:-1]) if argument.startswith("[") and argument.endswith("]") else None
+    if target is None or target.kind is not kind:
+        raise UnsupportedPktError(f"{key}: expected a declared {kind.value} target, got {argument!r}")
+    return target
+
+
+def _build(root, name, catalog):
     if root.tag != _WF + "Activity":
         raise UnsupportedPktError("Expected a Subassembly Composer Activity")
     side = root.get(_DEFAULT + "Side", "")
@@ -181,28 +216,71 @@ def _build(root, name):
             references[key] = node
     builder = CustomSubassemblyBuilder(name).with_side(0)
     inputs = {}
+    targets = {}
+    enum_parameters = []
     for prop in root.findall(_X + "Members/" + _X + "Property"):
-        key = prop.get("Name")
-        if prop.get("Type") != "InArgument(x:Double)":
-            continue
-        default = float(root.get(_DEFAULT + key, "0"))
-        if not math.isfinite(default) or not key.isidentifier():
-            raise UnsupportedPktError(f"Invalid numeric PKT parameter {key!r}")
-        inputs[key] = default
-        builder.with_parameter(key, default)
+        key, kind = prop.get("Name"), prop.get("Type")
+        default = root.get(_DEFAULT + key, "") if key else ""
+        if kind == "InArgument(x:Double)":
+            number = float(default or "0")
+            if not math.isfinite(number) or not key or not key.isidentifier() or key.startswith("_pkt_"):
+                raise UnsupportedPktError(f"Invalid numeric PKT parameter {key!r}")
+            inputs[key] = number
+            builder.with_parameter(key, number)
+        elif kind in _TARGET_TYPES:
+            target_kind = _TARGET_TYPES[kind]
+            preview = None
+            if target_kind is not TargetType.SURFACE:
+                constructor = "PreviewElevationTarget" if target_kind is TargetType.ELEVATION else "PreviewOffsetTarget"
+                match = re.fullmatch(r'\[new ' + constructor + r'\("[^"]+",\s*True,\s*([^,()]+)\)\]', default)
+                if match:
+                    preview = float(match[1])
+                    if not math.isfinite(preview):
+                        raise UnsupportedPktError(f"Invalid preview target {key!r}")
+            targets[key] = PktTarget(key, target_kind, preview)
+        elif kind == "InArgument(asw:EnumType)" and key != "Side":
+            match = re.fullmatch(r'\[new EnumType\((-?\d+),\s*"[^"]+",\s*"[^"]+"\)\]', default)
+            options = catalog.findall(f"./Tools/Tool/Data/AeccDbSubassembly/Params/{key}/Enum/*") if key and key.isidentifier() else []
+            if match is None or not options:
+                raise UnsupportedPktError(f"Unsupported PKT enum parameter {key!r}")
+            enum_parameters.append(Parameter(
+                key, ParameterType.ENUM, default=int(match[1]), options=tuple(int(option.text) for option in options),
+            ))
     for variable in chart.iter(_WF + "Variable"):
         if (variable.get(_X + "TypeArguments") != "asw:EnumType"
-                or variable.get("Name") in inputs or variable.get("Modifiers") != "ReadOnly"):
+                or variable.get("Name") in {**inputs, **targets}
+                or any(variable.get("Name") == parameter.name for parameter in enum_parameters)
+                or variable.get("Modifiers") != "ReadOnly"):
             raise UnsupportedPktError(f"Unsupported workflow variable {variable.get('Name')!r}")
     coordinates = {None: ("0", "0")}
     points = {}
-    links = set()
+    links = {}
+    link_indices = {}
+    operations = []
 
-    def add_link(number, start, end, code):
-        if not number or number in links or start not in points or end not in points:
+    def add_link(number, start, end, code=None):
+        endpoints = coordinates if code is None else points
+        if not number or number in links or start not in endpoints or end not in endpoints:
             raise UnsupportedPktError(f"Invalid PKT link {number!r}: {start!r} to {end!r}")
-        builder.add_link(points[start], points[end], _code(LinkCode, code))
-        links.add(number)
+        links[number] = start, end
+        if code is not None:
+            link_indices[number] = len(link_indices)
+            builder.add_link(points[start], points[end], _code(LinkCode, code))
+
+    def add_point(action, location, auxiliary=False):
+        number = action.get("PointNumber")
+        if not number or number in coordinates:
+            raise UnsupportedPktError(f"Invalid PKT point {number!r}")
+        coordinates[number] = location
+        if not auxiliary:
+            points[number] = len(points)
+            builder.add_point(_code(PointCode, _label(action, "PointCodes", number)), *location)
+
+    def dynamic(operation):
+        prefix = f"_pkt_{len(operations)}"
+        x, z = prefix + "_x", prefix + "_z"
+        operations.append((x, z, operation))
+        return x, z
 
     for action in _actions(chart, references, set()):
         kind = action.tag.removeprefix(_SAC)
@@ -212,70 +290,102 @@ def _build(root, name):
             raise UnsupportedPktError(f"{name}: ApplyAOR is unsupported")
         if action.get("Side") not in (*_NULL, "[Side]"):
             raise UnsupportedPktError(f"{name}: overriding the activity side is unsupported")
-        if kind == "CreateLink" and action.get("IsEnabled", "True") == "True":
+        if kind in ("CreateLink", "CreateAuxLink") and action.get("IsEnabled", "True") == "True":
             number = action.get("LinkNumber")
-            add_link(number, action.get("StartPoint"), action.get("EndPoint"), _label(action, "LinkCodes", number))
+            code = _label(action, "LinkCodes", number) if kind == "CreateLink" else None
+            add_link(number, action.get("StartPoint"), action.get("EndPoint"), code)
+            continue
+        if kind == "CreateShape":
+            number = action.get("ShapeNumber")
+            boundary = tuple(part.strip() for part in action.get("Links", "").split(","))
+            if not number or any(link not in link_indices for link in boundary):
+                raise UnsupportedPktError(f"Invalid PKT shape boundary {number!r}: {boundary}")
+            builder.add_shape(number, tuple(link_indices[link] for link in boundary),
+                              _code(ShapeCode, _label(action, "ShapeCodes", number)))
+            continue
+        if kind == "LinkIntersection":
+            args = _arguments(action, kind)
+            flags = [args.get("ExtendFirstLink1", "False"), args.get("ExtendSecondLink1", "False")]
+            pair = [args.get("FirstLink1"), args.get("SecondLink1")]
+            if (action.get("CreationType") != "IntersectionTwoLinks" or action.get("Index") != "0"
+                    or set(args) - {"FirstLink1", "SecondLink1", "ExtendFirstLink1", "ExtendSecondLink1"}
+                    or any(flag not in ("True", "False") for flag in flags)
+                    or any(link not in links for link in pair)):
+                raise UnsupportedPktError(f"{name}: unsupported link intersection")
+            endpoints = tuple(coordinates[point] for link in pair for point in links[link])
+            add_point(action, dynamic(PktIntersection(endpoints, flags[0] == "True", flags[1] == "True")))
             continue
         if kind not in ("CreatePoint", "CreateAuxPoint"):
             raise UnsupportedPktError(f"{name}: unsupported activity {kind}")
         number = action.get("PointNumber")
         parent = action.get("FromPoint")
         parent = None if parent in _NULL else parent
-        if not number or number in coordinates or parent not in coordinates:
+        if parent not in coordinates:
             raise UnsupportedPktError(f"Invalid PKT point {number!r} from {parent!r}")
         mode = action.get("Positioning")
-        if mode not in ("DeltaXAndDeltaY", "SlopeAndDeltaX"):
-            raise UnsupportedPktError(f"{name}: unsupported positioning {mode!r}")
-        arguments = action.find(_SAC + kind + ".Arguments")
-        if arguments is None:
-            raise UnsupportedPktError(f"{number}: missing PKT point arguments")
-        values = {arg.get(_X + "Key"): (arg.text or "").strip() for arg in arguments
-                  if arg.tag == _WF + "InArgument" and not len(arg)}
-        if len(values) != len(arguments):
-            raise UnsupportedPktError(f"{number}: unsupported PKT point arguments")
-        if mode == "DeltaXAndDeltaY" and set(values) == {"DeltaX1", "DeltaY1"}:
-            dx = _formula(values["DeltaX1"], inputs)
-            dz = _formula(values["DeltaY1"], inputs)
-        elif mode == "SlopeAndDeltaX" and {"DeltaX2", "Slope2"} <= values.keys():
-            target_keys = {"OffsetTarget2", "ElevationTarget2", "Superelevation2"}
-            if any(key not in target_keys or value for key, value in values.items()
-                   if key not in ("DeltaX2", "Slope2")):
-                raise UnsupportedPktError(f"{number}: target and superelevation arguments are unsupported")
-            try:
-                distance = float(values["DeltaX2"])
-            except ValueError as error:
-                raise UnsupportedPktError(f"{number}: slope positioning needs a literal offset") from error
-            if not math.isfinite(distance):
-                raise UnsupportedPktError(f"{number}: offset must be finite")
-            dx = repr(distance)
-            dz = f"({abs(distance)}) * ({_formula(values['Slope2'], inputs)})"
+        args = _arguments(action, kind)
+        offset = elevation = surface = None
+        slope = False
+        if mode == "DeltaXAndDeltaY" and set(args) == {"DeltaX1", "DeltaY1"}:
+            dx, vertical = _formula(args["DeltaX1"], inputs), _formula(args["DeltaY1"], inputs)
+        elif mode == "SlopeAndDeltaX" and {"DeltaX2", "Slope2"} <= args.keys():
+            if set(args) - {"DeltaX2", "Slope2", "OffsetTarget2", "ElevationTarget2", "Superelevation2"}:
+                raise UnsupportedPktError(f"{number}: unsupported PKT point arguments")
+            if args.get("Superelevation2") not in _NULL:
+                raise UnsupportedPktError(f"{number}: superelevation is unsupported")
+            dx, vertical = _formula(args["DeltaX2"], inputs), _formula(args["Slope2"], inputs)
+            offset = _target_argument(args, "OffsetTarget2", TargetType.OFFSET, targets)
+            elevation = _target_argument(args, "ElevationTarget2", TargetType.ELEVATION, targets)
+            slope = True
+        elif mode == "DeltaXOnSurface" and {"DeltaX4", "SurfaceTarget4", "DeltaYForLayout4"} <= args.keys():
+            if set(args) - {"DeltaX4", "SurfaceTarget4", "DeltaYForLayout4", "OffsetTarget4"}:
+                raise UnsupportedPktError(f"{number}: unsupported PKT point arguments")
+            dx, vertical = _formula(args["DeltaX4"], inputs), _formula(args["DeltaYForLayout4"], inputs)
+            offset = _target_argument(args, "OffsetTarget4", TargetType.OFFSET, targets)
+            surface = _target_argument(args, "SurfaceTarget4", TargetType.SURFACE, targets)
         else:
-            raise UnsupportedPktError(f"{number}: unsupported PKT point arguments")
+            raise UnsupportedPktError(f"{name}: unsupported positioning or arguments {mode!r}")
         parent_x, parent_z = coordinates[parent]
-        x = f"({parent_x}) + ({dx})"
-        z = f"({parent_z}) + ({dz})"
-        coordinates[number] = x, z
-        if kind == "CreatePoint":
-            points[number] = len(points)
-            builder.add_point(_code(PointCode, _label(action, "PointCodes", number)), x, z)
+        # Keep literal, untargeted slopes representable by the static exporter.
+        if slope and offset is None and elevation is None and re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", dx):
+            try:
+                distance = float(dx)
+            except ValueError:
+                pass
+            else:
+                vertical = f"({abs(distance)!r}) * ({vertical})"
+                slope = False
+        if slope or offset or elevation or surface:
+            location = dynamic(PktPosition((parent_x, parent_z), dx, vertical, slope, offset, elevation, surface))
+        else:
+            location = f"({parent_x}) + ({dx})", f"({parent_z}) + ({vertical})"
+        auxiliary = kind == "CreateAuxPoint"
+        add_point(action, location, auxiliary)
         auto_link = action.get("AutoLink", "False")
-        if auto_link == "True" and kind == "CreatePoint":
+        if auto_link == "True":
             link = action.get("AutoLinkGeometryName")
-            add_link(link, parent, number, _label(action, "AutoLinkCodes", link))
+            code = None if auxiliary else _label(action, "AutoLinkCodes", link)
+            add_link(link, parent, number, code)
         elif auto_link != "False":
             raise UnsupportedPktError(f"{number}: unsupported PKT auto link")
-    return builder.build()
+    if not (operations or targets or enum_parameters):
+        return builder.build()
+    model = builder._create(PktSubassembly, operations=tuple(operations), pkt_targets=tuple(targets.values()),
+                            _target_parameters=tuple(targets))
+    model = replace(model, param_set=ParameterSet((*model.param_set, *enum_parameters)))
+    model.generate_geometry()
+    return model
 
 
 def load_pkt(path: str | Path, *, member: str | None = None) -> CustomSubassembly:
-    """Read a metric, center-mounted PKT with linear point/link geometry.
+    """Read a metric, center-mounted PKT with supported cross-section geometry.
 
     For a ZIP collection, pass the PKT filename or full ZIP member name.
     """
     try:
         with _open_package(path, member) as archive:
-            name, _, xaml = _package_parts(archive)
+            name, atc, xaml = _package_parts(archive)
             root = ET.fromstring(_xml_bytes(archive, xaml))
-            return _build(root, name)
+            return _build(root, name, ET.fromstring(_xml_bytes(archive, atc)))
     except (BadZipFile, ET.ParseError, SyntaxError, RecursionError) as error:
         raise ValueError(f"Invalid PKT package: {error}") from error

@@ -4,7 +4,7 @@ from dataclasses import replace
 from enum import Enum
 from typing import Self
 
-from myalignment.assembly.codes import LinkCode, ShapeCode
+from myalignment.assembly.codes import LinkCode
 from myalignment.assembly.custom.custom_subassembly import CustomSubassembly
 from myalignment.assembly.custom.geometry_definition import (
     GeometryDefinition, LinkDefinition, PointDefinition, ShapeDefinition,
@@ -58,22 +58,25 @@ class CustomSubassemblyBuilder:
 
     def add_link(
         self, start_index: int, end_index: int, code: Enum = LinkCode.PAVEMENT,
-        shape_code: ShapeCode | None = None,
+        shape_code: Enum | None = None,
     ) -> Self:
         self._links.append(LinkDefinition(start_index, end_index, code, shape_code))
         return self
 
-    def add_shape(self, name: str, link_indices: tuple[int, ...], shape_code: ShapeCode) -> Self:
+    def add_shape(self, name: str, link_indices: tuple[int, ...], shape_code: Enum) -> Self:
         self._shapes.append(ShapeDefinition(name, link_indices, shape_code))
         return self
 
-    def build(self, *, context: SectionContext | None = None) -> CustomSubassembly:
-        """기본값과 선택한 측점 컨텍스트에서 수식과 단면 정의를 검증한다."""
-        subassembly = CustomSubassembly(
+    def _create(self, subassembly_type=CustomSubassembly, **kwargs) -> CustomSubassembly:
+        return subassembly_type(
             name=self._name, side=self._side, param_set=ParameterSet(tuple(self._parameters)),
             geometry_def=GeometryDefinition(self._points, self._links, self._shapes),
-            current_station=0.0 if context is None else context.station,
+            **kwargs,
         )
+
+    def build(self, *, context: SectionContext | None = None) -> CustomSubassembly:
+        """기본값과 선택한 측점 컨텍스트에서 수식과 단면 정의를 검증한다."""
+        subassembly = self._create(current_station=0.0 if context is None else context.station)
         params = subassembly.evaluated_parameters(context)
         subassembly._geometry_at(params, None, context, 0.0, 0.0, self._side or 1)
         return replace(subassembly, param_set=params)

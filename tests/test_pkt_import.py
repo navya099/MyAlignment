@@ -198,3 +198,81 @@ def test_export_subassembly_codes_and_parameters(tmp_path):
         assert {"ShapeLocation", "ShapeSize"} <= keys
         assert ("ConnectorLocation" in keys) == (owner is not steps[-1])
     assert shape.find(sap + "WorkflowViewStateService.ViewState") is not None
+    restored = load_pkt(destination).with_params(Width=12)
+    points, links = restored.generate_geometry()
+    assert [point.x for point in points] == [-6, 6, 6, -6]
+    assert [point.z for point in points] == [0, 0, -0.6, -0.6]
+    assert restored.geometry_def.shapes[0].link_indices == (0, 1, 2, 3)
+    assert all(link.shape_code is ShapeCode.PAVEMENT for link in links)
+
+
+def test_imports_reference_geometry_and_resolves_section_targets(tmp_path):
+    from myalignment.assembly.section_context import SectionContext
+    from myalignment.target.mapping import TargetMapping
+    from myalignment.target.reference import TargetObjectType, TargetReference
+    from myalignment.target.target_type import TargetType
+
+    workflow = ACTIVITY[:ACTIVITY.index(" <x:Members>")] + """
+    <x:Members>
+      <x:Property Name="Width" Type="InArgument(x:Double)" />
+      <x:Property Name="Ground" Type="InArgument(asw:SurfaceTarget)" />
+      <x:Property Name="Edge" Type="InArgument(asw:OffsetTarget)" />
+      <x:Property Name="Level" Type="InArgument(asw:ElevationTarget)" />
+    </x:Members>
+    <Flowchart><Flowchart.StartNode><FlowStep><Sequence>
+      <sac:CreatePoint PointNumber="P1" Positioning="DeltaXAndDeltaY">
+        <sac:CreatePoint.Arguments>
+          <InArgument x:Key="DeltaX1">0</InArgument><InArgument x:Key="DeltaY1">0</InArgument>
+        </sac:CreatePoint.Arguments>
+      </sac:CreatePoint>
+      <sac:CreateAuxPoint PointNumber="AP1" FromPoint="P1" Positioning="SlopeAndDeltaX">
+        <sac:CreateAuxPoint.Arguments>
+          <InArgument x:Key="Slope2">0</InArgument><InArgument x:Key="DeltaX2">[Width]</InArgument>
+          <InArgument x:Key="ElevationTarget2">[Level]</InArgument>
+        </sac:CreateAuxPoint.Arguments>
+      </sac:CreateAuxPoint>
+      <sac:CreateAuxPoint PointNumber="AP2" FromPoint="AP1" Positioning="DeltaXAndDeltaY"
+                          AutoLink="True" AutoLinkGeometryName="AL1">
+        <sac:CreateAuxPoint.Arguments>
+          <InArgument x:Key="DeltaX1">0</InArgument><InArgument x:Key="DeltaY1">-30</InArgument>
+        </sac:CreateAuxPoint.Arguments>
+      </sac:CreateAuxPoint>
+      <sac:CreateAuxPoint PointNumber="AP3" FromPoint="P1" Positioning="DeltaXOnSurface">
+        <sac:CreateAuxPoint.Arguments>
+          <InArgument x:Key="DeltaX4">2</InArgument>
+          <InArgument x:Key="DeltaYForLayout4">-3</InArgument>
+          <InArgument x:Key="OffsetTarget4">[Edge]</InArgument>
+          <InArgument x:Key="SurfaceTarget4">[Ground]</InArgument>
+        </sac:CreateAuxPoint.Arguments>
+      </sac:CreateAuxPoint>
+      <sac:CreateAuxLink LinkNumber="AL2" StartPoint="P1" EndPoint="AP3" />
+      <sac:LinkIntersection PointNumber="P2" CreationType="IntersectionTwoLinks" Index="0">
+        <sac:LinkIntersection.Arguments>
+          <InArgument x:Key="FirstLink1">AL1</InArgument>
+          <InArgument x:Key="SecondLink1">AL2</InArgument>
+          <InArgument x:Key="ExtendSecondLink1">True</InArgument>
+        </sac:LinkIntersection.Arguments>
+      </sac:LinkIntersection>
+      <sac:CreateLink LinkNumber="L1" StartPoint="P1" EndPoint="P2" />
+    </Sequence></FlowStep></Flowchart.StartNode></Flowchart></Activity>
+    """
+    model = load_pkt(_package(tmp_path / "references.pkt", workflow))
+    assert model.target_parameters == ("Ground", "Edge", "Level")
+    assert model.get_param("Width") == 7
+    mapping = TargetMapping((
+        TargetReference("Ground", TargetType.SURFACE, TargetObjectType.SURFACE, "Terrain"),
+        TargetReference("Edge", TargetType.OFFSET, TargetObjectType.ALIGNMENT, "Edge alignment"),
+        TargetReference("Level", TargetType.ELEVATION, TargetObjectType.PROFILE, "Design profile"),
+    ))
+    context = SectionContext(
+        base_elevation=100, target_offsets={"Edge alignment": 9}, values={"Design profile": 107},
+        surface_elevation_at=lambda name, offset: 100 + offset if name == "Terrain" else None,
+    )
+    points, links = model.with_params(Width=4).place_at(2, 1, target_mapping=mapping, context=context)
+    assert (points[0].x, points[0].z, points[1].x, points[1].z) == pytest.approx((2, 1, 6, 39 / 7))
+    assert len(links) == 1
+    assert links[0].start is points[0] and links[0].end is points[1]
+    with pytest.raises(ValueError, match="Ground: no target value"):
+        model.place_at(2, 1, target_mapping=mapping, context=SectionContext(
+            base_elevation=100, target_offsets={"Edge alignment": 9}, values={"Design profile": 107},
+        ))

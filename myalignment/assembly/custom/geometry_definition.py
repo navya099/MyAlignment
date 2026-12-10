@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 
-from myalignment.assembly.codes import LinkCode, ShapeCode
+from myalignment.assembly.codes import LinkCode
 from myalignment.assembly.parameter.parameter import ParameterValue
 from myalignment.assembly.parameter.parameter_set import _evaluate_formula
 
@@ -26,7 +26,7 @@ class LinkDefinition:
     start_index: int
     end_index: int
     code: Enum = LinkCode.PAVEMENT
-    shape_code: ShapeCode | None = None
+    shape_code: Enum | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,14 +35,14 @@ class ShapeDefinition:
 
     name: str
     link_indices: tuple[int, ...]
-    shape_code: ShapeCode
+    shape_code: Enum
 
     def __post_init__(self):
         object.__setattr__(self, "link_indices", tuple(self.link_indices))
         if not self.name.strip():
             raise ValueError("shape name is required")
-        if not isinstance(self.shape_code, ShapeCode):
-            raise ValueError("shape_code must be a ShapeCode")
+        if not isinstance(self.shape_code, Enum):
+            raise ValueError("shape_code must be an enum value")
 
 
 def _check_index(index, size, description):
@@ -75,7 +75,7 @@ class GeometryDefinition:
     points: tuple[PointDefinition, ...] = ()
     links: tuple[LinkDefinition, ...] = ()
     shapes: tuple[ShapeDefinition, ...] = ()
-    _shape_codes: tuple[ShapeCode | None, ...] = field(init=False, repr=False, compare=False)
+    _shape_codes: tuple[Enum | None, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         for name in ("points", "links", "shapes"):
@@ -89,8 +89,8 @@ class GeometryDefinition:
                 raise ValueError("Link endpoints must use different point indices")
             if not isinstance(link.code, Enum):
                 raise ValueError("link codes must be enum values")
-            if link.shape_code is not None and not isinstance(link.shape_code, ShapeCode):
-                raise ValueError("shape_code must be a ShapeCode")
+            if link.shape_code is not None and not isinstance(link.shape_code, Enum):
+                raise ValueError("shape_code must be an enum value")
         if len({shape.name for shape in self.shapes}) != len(self.shapes):
             raise ValueError("Duplicate shape name")
         codes = [link.shape_code for link in self.links]

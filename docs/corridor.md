@@ -530,7 +530,15 @@ assert wider.param_set.outputs()["crossfall_percent"] == -2.0
 
 `myalignment.assembly.custom.load_pkt("노반.pkt")`는 지원하는 PKT의 XAML을 읽어 `CustomSubassembly`로 변환합니다. PKT가 여러 개 들어 있는 ZIP은 `load_pkt("횡단구성요소.zip", member="경부고속철도 표준횡단면도-성토.pkt")`처럼 멤버 이름을 지정합니다. 반환된 객체는 `AssemblyBuilder().add_center(subassembly)`로 배치할 수 있습니다. 읽어 온 숫자 입력은 `with_params()`로 변경할 수 있습니다.
 
-현재 범위는 미터 단위 중앙 배치, 순차 워크플로, 상대 횡거·표고차 또는 고정 횡거·구배로 정의된 점, 보조점, 직선 링크입니다. 점과 링크의 단일 코드 값을 보존하고, 코드가 비어 있으면 원본 점·링크 ID를 사용합니다. `CK_Slope_Korea`처럼 XAML 없이 DLL로 구성된 PKT, 조건 분기, 곡선·형상, 동적 타깃이 필요한 활동은 `UnsupportedPktError`를 반환합니다.
+가져오기는 미터 단위 중앙 배치와 순차 워크플로를 지원합니다. 상대 좌표와 구배로 정의된 점, 보조점(AP), 보조 링크(AL), 두 직선 링크의 교차점, 닫힌 셰이프를 읽습니다. 보조점과 보조 링크는 위치 계산에 사용됩니다. 단일 점·링크·셰이프 코드를 보존하며 코드가 비어 있으면 원본 ID를 사용합니다. ATC에 선택지가 정의된 열거형 입력은 숫자 ID로 조회하고 변경할 수 있습니다.
+
+`subassembly.target_parameters`에서 PKT의 타깃 이름을 확인할 수 있습니다. `SlopeAndDeltaX`는 간격띄우기 및 표고 타깃을, `DeltaXOnSurface`는 지표면 및 간격띄우기 타깃을 지원합니다. 코리더 영역의 `TargetMapping`에 PKT 타깃 이름과 도면 객체 이름을 연결하고, 측점의 `SectionContext`를 제공하세요.
+
+- 지표면은 `surface_elevation_at(객체_이름, 횡거)`에서 월드 표고를 조회합니다. `SectionContext.from_alignment(..., surfaces=...)`로 TIN 조회를 연결할 수 있습니다.
+- 선형 간격띄우기는 `target_offsets[객체_이름]`에 해당 횡단의 부호 있는 횡거를 전달합니다.
+- 종단 표고는 `values[객체_이름]`에 월드 표고를 전달합니다. 지표면·종단 표고를 단면 좌표로 변환할 때 `base_elevation`을 사용합니다.
+
+연결된 타깃의 측점 값이 없으면 오류가 발생합니다. 매핑과 측점 컨텍스트를 생략한 단면은 PKT에 저장된 활성 간격띄우기·표고 미리보기 수치가 있으면 이를 사용합니다. 지표면은 레이아웃 표고차를 사용합니다. DLL 전용 PKT, 조건 분기, 곡선 활동, `SlopeToSurface`는 지원 범위 밖입니다.
 
 ### 기존 PKT의 기본값 내보내기
 
@@ -542,7 +550,7 @@ ZIP에서 PKT를 골라 수정할 때는 `member="일반철도노반(확장용)-
 
 `myalignment.assembly.custom.export_subassembly_pkt(subassembly, "template.pkt", "coded.pkt", class_name="MyAlignment_Coded")`는 중앙 배치용 `CustomSubassembly`의 점·직선 링크·닫힌 형상과 코드를 내보냅니다. 입력 파라미터는 숫자 기본값으로, 좌표 수식은 해당 입력을 참조하는 산술식으로 기록합니다. 템플릿은 DLL이 없는 Subassembly Composer PKT를 사용합니다. 새 파일에는 새 카탈로그 ID와 구성요소 ID가 부여됩니다.
 
-Civil 3D에서 시험용 직사각형 PKT 두 개로 점·링크·쉐이프 코드 표시를 확인했고, 매개변수 시험판에서 폭과 두께를 편집해 형상을 갱신했습니다. 현재 가져오기 API는 점과 직선 링크를 지원합니다.
+Civil 3D에서 시험용 직사각형 PKT 두 개로 점·링크·쉐이프 코드 표시를 확인했고, 매개변수 시험판에서 폭과 두께를 편집해 형상을 갱신했습니다.
 
 ## 중력식 관망
 

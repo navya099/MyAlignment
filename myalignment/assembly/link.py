@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 import math
 from enum import Enum
 
-from myalignment.assembly.codes import LinkCode, ShapeCode
 from myalignment.assembly.point import AssemblyPoint
 
 
@@ -18,7 +17,7 @@ class AssemblyLink:
     code: Enum = field(default=None)  # 도로/철도 등 모든 종류의 Code Enum 허용
     start: AssemblyPoint = None
     end: AssemblyPoint = None
-    shape_code: ShapeCode | None = None  # 형상(면적) 코드 (재료 물량)
+    shape_code: Enum | None = None  # 형상(면적) 코드 (재료 물량)
 
     def __post_init__(self):
         if self.start is None or self.end is None:
