@@ -9,7 +9,7 @@ from xml.etree import ElementTree as ET
 from xml.parsers.expat import ExpatError
 from zipfile import BadZipFile
 
-from ._pkt_geometry import PktConditionalSubassembly, PktSubassembly
+from ._pkt_geometry import PktWorkflowSubassembly, PktSubassembly
 from .custom_subassembly import CustomSubassembly
 from .pkt import UnsupportedPktError, _formula, _open_package, _package_parts, _xml_bytes
 from .pkt_export import _DEFAULT_NS, _DEFAULT_PREFIX, _elements, _write_package
@@ -55,12 +55,14 @@ def _clear(node):
         node.removeChild(child)
 
 
-def _code(doc, activity, prop, label):
-    if not isinstance(label, str) or not label.strip() or label.startswith(("[", "{")):
-        raise UnsupportedPktError(f"Unsupported PKT code {label!r}")
+def _codes(doc, activity, prop, primary, additional):
     node = _add(doc, activity, activity.tagName + "." + prop)
     values = _add(doc, node, "scg:List", **{"x:TypeArguments": "InArgument(x:String)"})
-    _add(doc, values, "InArgument", label, **{"x:TypeArguments": "x:String"})
+    for code in (primary, *additional):
+        label = code.value
+        if not isinstance(label, str) or not label.strip() or label.startswith(("[", "{")):
+            raise UnsupportedPktError(f"Unsupported PKT code {label!r}")
+        _add(doc, values, "InArgument", label, **{"x:TypeArguments": "x:String"})
 
 
 def _catalog(doc, class_name, stem, parameters):
@@ -173,17 +175,18 @@ def _workflow(doc, definition, parameters):
 
     for i, point in enumerate(definition.points, 1):
         node = activity("CreatePoint", f"P{i}", PointNumber=f"P{i}", Positioning="DeltaXAndDeltaY",
-                        FromPoint="{x:Null}", Side="[Side]", ApplyAOR="False", AutoLink="False")
+                        FromPoint="{x:Null}", Side="[Side]",
+                        ApplyAOR="True" if point.apply_aor else "False", AutoLink="False")
         args = _add(doc, node, "maSac:CreatePoint.Arguments")
         for key, expr in (("DeltaX1", point.x_expr), ("DeltaY1", point.z_expr)):
             formula = _formula(expr, parameters)
             _add(doc, args, "InArgument", f"[{formula}]", **{"x:Key": key, "x:TypeArguments": "x:Double"})
-        _code(doc, node, "PointCodes", point.code.value)
+        _codes(doc, node, "PointCodes", point.code, point.additional_codes)
 
     for i, link in enumerate(definition.links, 1):
         node = activity("CreateLink", f"L{i}", LinkNumber=f"L{i}", IsEnabled="True", ApplyAOR="False",
                         StartPoint=f"P{link.start_index + 1}", EndPoint=f"P{link.end_index + 1}")
-        _code(doc, node, "LinkCodes", link.code.value)
+        _codes(doc, node, "LinkCodes", link.code, link.additional_codes)
 
     for i, shape in enumerate(definition.shapes, 1):
         links = _shape_links(definition, shape)
@@ -191,7 +194,7 @@ def _workflow(doc, definition, parameters):
         names = _add(doc, node, "maSac:CreateShape.ComponentNames")
         for link in links:
             _add(doc, names, "x:String", link)
-        _code(doc, node, "ShapeCodes", shape.shape_code.value)
+        _codes(doc, node, "ShapeCodes", shape.shape_code, shape.additional_codes)
 
     for step_index in range(1, total):
         _add(doc, chart, "x:Reference", f"__ReferenceID{step_index}")
@@ -212,7 +215,7 @@ def export_subassembly_pkt(
         raise ValueError("class_name must be an ASCII identifier")
     if subassembly.side != 0 or subassembly.has_station_binding:
         raise UnsupportedPktError("Only centered PKT geometry without station bindings is supported")
-    if isinstance(subassembly, PktConditionalSubassembly) or (
+    if isinstance(subassembly, PktWorkflowSubassembly) or (
         isinstance(subassembly, PktSubassembly) and (subassembly.operations or subassembly.pkt_targets)
     ):
         raise UnsupportedPktError("Exporting PKT reference geometry and targets is unsupported")

@@ -78,8 +78,7 @@ class Assembly:
                 0.0, 0.0, 1, target_mapping, context
             )
             for point in points:
-                if not self._point_exists(all_points, point):
-                    all_points.append(point)
+                self._add_section_point(all_points, point)
             all_links.extend(links)
             if points:
                 left = min(points, key=lambda p: p.x)
@@ -129,8 +128,7 @@ class Assembly:
             )
 
             for p in placed_points:
-                if not self._point_exists(points, p):
-                    points.append(p)
+                self._add_section_point(points, p)
 
             links.extend(placed_links)
 
@@ -144,11 +142,15 @@ class Assembly:
                 current_z = last.z
 
     @staticmethod
-    def _point_exists(points, p) -> bool:
-        for existing in points:
-            if abs(existing.x - p.x) < 1e-9 and abs(existing.z - p.z) < 1e-9:
-                return True
-        return False
+    def _add_section_point(points, point):
+        for index, existing in enumerate(points):
+            if abs(existing.x - point.x) < 1e-9 and abs(existing.z - point.z) < 1e-9:
+                if existing.additional_codes or point.additional_codes:
+                    codes = tuple(dict.fromkeys((*existing.codes, *point.codes)))
+                    points[index] = replace(existing, code=codes[0], additional_codes=codes[1:])
+                return
+        points.append(point)
+
 
 
 # ================================================================

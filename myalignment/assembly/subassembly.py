@@ -74,12 +74,7 @@ class Subassembly(ABC):
             for p in points
         }
         placed_links = tuple(
-            AssemblyLink(
-                code=link.code,
-                start=placed[link.start],
-                end=placed[link.end],
-                shape_code=link.shape_code,
-            )
+            replace(link, start=placed[link.start], end=placed[link.end])
             for link in links
             if link.start in placed and link.end in placed
         )

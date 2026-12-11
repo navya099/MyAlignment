@@ -52,21 +52,27 @@ class CustomSubassemblyBuilder:
         ))
         return self
 
-    def add_point(self, code: Enum, x: str = "0.0", z: str = "0.0") -> Self:
-        self._points.append(PointDefinition(code, x, z))
+    def add_point(
+        self, code: Enum, x: str = "0.0", z: str = "0.0", *,
+        additional_codes: tuple[Enum, ...] = (), apply_aor: bool | None = None,
+    ) -> Self:
+        self._points.append(PointDefinition(code, x, z, additional_codes=additional_codes, apply_aor=apply_aor))
         return self
 
     def add_link(
         self, start_index: int, end_index: int, code: Enum = LinkCode.PAVEMENT,
-        shape_code: Enum | None = None,
+        shape_code: Enum | None = None, *, additional_codes: tuple[Enum, ...] = (),
     ) -> Self:
-        self._links.append(LinkDefinition(start_index, end_index, code, shape_code))
+        self._links.append(LinkDefinition(start_index, end_index, code, shape_code, additional_codes=additional_codes))
         return self
 
     def add_shape(
-        self, name: str, link_indices: tuple[int, ...], shape_code: Enum, *, allow_multiple_rings: bool = False,
+        self, name: str, link_indices: tuple[int, ...], shape_code: Enum, *,
+        allow_multiple_rings: bool = False, additional_codes: tuple[Enum, ...] = (),
     ) -> Self:
-        self._shapes.append(ShapeDefinition(name, link_indices, shape_code, allow_multiple_rings=allow_multiple_rings))
+        self._shapes.append(ShapeDefinition(
+            name, link_indices, shape_code, allow_multiple_rings=allow_multiple_rings, additional_codes=additional_codes,
+        ))
         return self
 
     def _create(self, subassembly_type=CustomSubassembly, **kwargs) -> CustomSubassembly:

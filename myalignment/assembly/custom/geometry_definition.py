@@ -17,6 +17,11 @@ class PointDefinition:
     code: Enum
     x_expr: str = "0.0"
     z_expr: str = "0.0"
+    apply_aor: bool | None = field(default=None, kw_only=True)
+    additional_codes: tuple[Enum, ...] = field(default=(), kw_only=True)
+
+    def __post_init__(self):
+        object.__setattr__(self, "additional_codes", tuple(self.additional_codes))
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +32,10 @@ class LinkDefinition:
     end_index: int
     code: Enum = LinkCode.PAVEMENT
     shape_code: Enum | None = None
+    additional_codes: tuple[Enum, ...] = field(default=(), kw_only=True)
+
+    def __post_init__(self):
+        object.__setattr__(self, "additional_codes", tuple(self.additional_codes))
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,13 +45,15 @@ class ShapeDefinition:
     name: str
     link_indices: tuple[int, ...]
     shape_code: Enum
+    additional_codes: tuple[Enum, ...] = field(default=(), kw_only=True)
     allow_multiple_rings: bool = field(default=False, kw_only=True)
 
     def __post_init__(self):
+        object.__setattr__(self, "additional_codes", tuple(self.additional_codes))
         object.__setattr__(self, "link_indices", tuple(self.link_indices))
         if not self.name.strip():
             raise ValueError("shape name is required")
-        if not isinstance(self.shape_code, Enum):
+        if any(not isinstance(code, Enum) for code in (self.shape_code, *self.additional_codes)):
             raise ValueError("shape_code must be an enum value")
 
 
@@ -79,34 +90,35 @@ class GeometryDefinition:
     points: tuple[PointDefinition, ...] = ()
     links: tuple[LinkDefinition, ...] = ()
     shapes: tuple[ShapeDefinition, ...] = ()
-    _shape_codes: tuple[Enum | None, ...] = field(init=False, repr=False, compare=False)
+    _shape_codes: tuple[tuple[Enum, ...], ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         for name in ("points", "links", "shapes"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
-        if any(not isinstance(point.code, Enum) for point in self.points):
+        if any(not isinstance(code, Enum) for point in self.points for code in (point.code, *point.additional_codes)):
             raise ValueError("point codes must be enum values")
         for link in self.links:
             _check_index(link.start_index, len(self.points), "Link start_index")
             _check_index(link.end_index, len(self.points), "Link end_index")
             if link.start_index == link.end_index:
                 raise ValueError("Link endpoints must use different point indices")
-            if not isinstance(link.code, Enum):
+            if any(not isinstance(code, Enum) for code in (link.code, *link.additional_codes)):
                 raise ValueError("link codes must be enum values")
             if link.shape_code is not None and not isinstance(link.shape_code, Enum):
                 raise ValueError("shape_code must be an enum value")
         if len({shape.name for shape in self.shapes}) != len(self.shapes):
             raise ValueError("Duplicate shape name")
-        codes = [link.shape_code for link in self.links]
+        codes = [(link.shape_code,) if link.shape_code is not None else () for link in self.links]
         for shape in self.shapes:
             indices = shape.link_indices
             if len(indices) < 3 or len(set(indices)) != len(indices):
                 raise ValueError(f"Shape {shape.name!r} requires at least three distinct links")
             for index in indices:
                 _check_index(index, len(self.links), "Shape link index")
-                if codes[index] is not None and codes[index] is not shape.shape_code:
+                explicit_code = self.links[index].shape_code
+                if explicit_code is not None and explicit_code is not shape.shape_code:
                     raise ValueError(f"Conflicting shape codes for link {index}")
-                codes[index] = shape.shape_code
+                codes[index] = tuple(dict.fromkeys((*codes[index], shape.shape_code, *shape.additional_codes)))
             _validate_boundary(shape, self.links)
         object.__setattr__(self, "_shape_codes", tuple(codes))
 

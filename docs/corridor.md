@@ -528,19 +528,25 @@ assert wider.param_set.outputs()["crossfall_percent"] == -2.0
 
 ## Subassembly Composer PKT 가져오기
 
-`myalignment.assembly.custom.load_pkt("노반.pkt")`는 지원하는 PKT의 XAML을 읽어 `CustomSubassembly`로 변환합니다. PKT가 여러 개 들어 있는 ZIP은 `load_pkt("횡단구성요소.zip", member="경부고속철도 표준횡단면도-성토.pkt")`처럼 멤버 이름을 지정합니다. 반환된 객체는 `AssemblyBuilder().add_center(subassembly)`로 배치할 수 있습니다. 읽어 온 숫자 입력은 `with_params()`로 변경할 수 있습니다.
+`myalignment.assembly.custom.load_pkt("노반.pkt")`는 지원하는 PKT의 XAML을 읽어 `CustomSubassembly`로 변환합니다. PKT가 여러 개 들어 있는 ZIP은 `load_pkt("횡단구성요소.zip", member="경부고속철도 표준횡단면도-성토.pkt")`처럼 멤버 이름을 지정합니다. 반환된 객체의 `side`에 맞춰 `AssemblyBuilder`의 `add_center`, `add_left`, `add_right`로 배치할 수 있습니다. Double, Int32, Slope, Grade 입력의 수치는 `with_params()`로 변경할 수 있습니다. 구배는 비율로 전달합니다.
 
-가져오기는 미터 단위 중앙 배치와 순차·조건부 워크플로를 지원합니다. 상대 좌표와 구배로 정의된 점, 보조점(AP), 보조 링크(AL), 두 직선 링크의 교차점, 하나 이상의 닫힌 경계를 가진 셰이프를 읽습니다. 보조점과 보조 링크는 위치 계산에 사용됩니다. 단일 점·링크·셰이프 코드를 보존하며 코드가 비어 있으면 원본 ID를 사용합니다. ATC에 선택지가 정의된 열거형 입력은 숫자 ID로 조회하고 변경할 수 있습니다.
+가져오기는 미터 단위 중앙·좌측·우측 배치와 지원되는 순차·조건부 워크플로를 처리합니다. 상대 좌표와 구배로 정의된 점, 보조점(AP), 보조 링크(AL), 두 직선 링크의 교차점, 하나 이상의 닫힌 경계를 가진 셰이프를 읽습니다. 보조점과 보조 링크는 위치 계산에 사용됩니다. 점·링크·셰이프 코드 목록을 원본 순서로 보존하며 코드가 비어 있으면 원본 ID를 사용합니다. 생성된 점과 링크에서 첫 코드는 기존 `code`로, 전체 목록은 `codes`로 조회합니다. 링크에 연결된 셰이프 코드도 `shape_code`와 `shape_codes`로 조회할 수 있습니다. 여러 셰이프가 링크를 공유하면 각 셰이프에 경계 링크 인덱스가 보존되고, 공유 링크에서는 관련 셰이프 코드를 모두 조회할 수 있습니다. ATC에 선택지가 정의된 열거형 입력은 숫자 ID로 조회하고 변경할 수 있습니다.
 
-`subassembly.target_parameters`에서 PKT의 타깃 이름을 확인할 수 있습니다. `SlopeAndDeltaX`는 간격띄우기 및 표고 타깃을, `DeltaXOnSurface`는 지표면 및 간격띄우기 타깃을 지원합니다. 코리더 영역의 `TargetMapping`에 PKT 타깃 이름과 도면 객체 이름을 연결하고, 측점의 `SectionContext`를 제공하세요.
+`subassembly.target_parameters`에서 PKT의 타깃 이름을 확인할 수 있습니다. `SlopeAndDeltaY`는 구배와 표고차로 횡거를 계산하며, 역방향 설정은 횡거 방향을 바꿉니다. 구배는 0이 아니어야 합니다. `SlopeAndDeltaX`는 간격띄우기 및 표고 타깃을, `DeltaXOnSurface`는 지표면 및 간격띄우기 타깃을 지원합니다. 코리더 영역의 `TargetMapping`에 PKT 타깃 이름과 도면 객체 이름을 연결하고, 측점의 `SectionContext`를 제공하세요.
 
 - 지표면은 `surface_elevation_at(객체_이름, 횡거)`에서 월드 표고를 조회합니다. `SectionContext.from_alignment(..., surfaces=...)`로 TIN 조회를 연결할 수 있습니다.
 - 선형 간격띄우기는 `target_offsets[객체_이름]`에 해당 횡단의 부호 있는 횡거를 전달합니다.
 - 종단 표고는 `values[객체_이름]`에 월드 표고를 전달합니다. 지표면·종단 표고를 단면 좌표로 변환할 때 `base_elevation`을 사용합니다.
 
-연결된 타깃의 측점 값이 없으면 오류가 발생합니다. 매핑과 측점 컨텍스트를 생략한 단면은 PKT에 저장된 활성 간격띄우기·표고 미리보기 수치가 있으면 이를 사용합니다. 지표면은 레이아웃 표고차를 사용합니다. DLL 전용 PKT, 곡선 활동, `SlopeToSurface`는 지원 범위 밖입니다.
+연결된 타깃의 측점 값이 없으면 오류가 발생합니다. 매핑과 측점 컨텍스트를 생략한 단면은 PKT에 저장된 활성 간격띄우기·표고 미리보기 수치가 있으면 이를 사용합니다. `SlopeToSurface`는 지정한 방향으로 뻗는 사면과 `surface_section_at(객체_이름)`의 단면 구간이 만나는 첫 지점을 사용합니다. 실측 단면 계산에는 `base_elevation`과 지표면 단면이 필요하며 교차점이 없으면 오류가 발생합니다. 매핑과 컨텍스트를 모두 생략하면 PKT에 저장된 레이아웃 폭을 사용합니다. `RoundDayLightActivity`는 `ArcRounding / ByRadius`를 지원합니다. 사면과 교차 지점의 진행 방향 지표면 선분에 접하는 원호를 계산하고, PKT의 분할 수만큼 직선 링크로 변환합니다. 지정 반지름을 두 선분에 배치할 수 없으면 오류가 발생합니다. `CreateCurve`는 3점 원호(`Arc3Points`)와 중심점 기준 짧은 원호(`ArcGeneral`)를 지원합니다. `NoIncrements`로 지정한 분할 수를 바꾸면 단면과 셰이프 경계를 다시 생성합니다. `AngleAndDistance`는 로컬 +X축 기준 도 단위 각도를 사용하며, `AuxIntersection`은 두 직선 또는 그 연장선의 교차점을 계산합니다. 원호와 직선의 교차점은 분할된 선분 대신 원호에서 직접 계산합니다. 구형 XAML의 `Dictionary` 인수와 `x:Null` 선택 인수도 읽습니다. 가변 경계가 있는 PKT의 `geometry_def`는 기본 입력의 미리보기이며, 변경된 입력의 단면은 `generate_geometry()`로 조회합니다. DLL 전용 PKT와 그 밖의 곡선 활동은 지원 범위 밖입니다.
 
-`FlowDecision`은 숫자·열거형 비교, 간격띄우기 타깃의 `.IsValid`, `And`, `Or`, `Not` 조건을 평가합니다. 분기는 측점마다 다시 선택됩니다. 샘플 `지하철개착박스.pkt`는 양쪽 타깃이 유효할 때 해당 횡거를 사용하고, `ISPOLE`이 Yes일 때 기둥과 헌치를 생성합니다. Double 내부 변수의 선언·대입과 앞서 생성한 점의 `.X`(횡거), `.Y`(표고차) 참조를 지원합니다.
+`FlowDecision`은 숫자·열거형 비교, 간격띄우기·지표면 타깃의 `.IsValid`, `And`, `Or`, `Not` 조건을 평가합니다. 매핑과 측점 컨텍스트를 모두 생략하면 `SA.IsLayout`이 참입니다. 가져올 때는 기본 입력으로 미리보기 경로를 평가합니다. 단면을 계산할 때는 측점별 입력과 타깃으로 선택된 경로를 실행합니다. 선형 타깃의 `.Offset`은 배치 원점과 방향을 반영한 로컬 횡거를 반환합니다. 값이 없을 수 있으면 `.IsValid`로 먼저 검사하세요. 다른 경로에 있는 미지원 활동이나 조건은 해당 경로가 선택될 때 오류를 반환합니다. 조건식은 사칙연산과 `Math.Abs`, 앞서 생성한 점의 `.X`·`.Y`, 링크의 `.XLength`·`.YLength`를 지원합니다. 링크 횡거차와 표고차는 끝점에서 시작점을 뺀 값입니다. `AP1.DistanceToSurface(Surface1)`은 배치된 점의 월드 표고에서 해당 횡거의 지표면 표고를 뺀 값을 반환합니다. 지표면이 없는 경우를 처리하려면 `.IsValid` 조건을 먼저 검사하세요. 샘플 `지하철개착박스.pkt`는 양쪽 타깃이 유효할 때 해당 횡거를 사용하고, `ISPOLE`이 Yes일 때 기둥과 헌치를 생성합니다. Double 내부 변수의 선언·대입과 `SetOutputParameterValue`를 지원합니다. 기하 수식에서 `Math.Round`는 SAC와 같은 중간값 짝수 반올림을 사용합니다. 비교식을 받는 `If`는 선택된 값만 계산하며 중첩할 수 있습니다. 숫자 출력은 기본값이 없으면 0으로 시작하며, 이후 조건식과 기하 수식에서 가장 최근 대입값을 읽습니다. 앞서 생성한 점의 `.X`(횡거), `.Y`(표고차) 참조를 지원합니다. String 내부 변수는 문자열 리터럴, 이전에 설정한 문자열 변수, `&` 연결을 지원하며 점·링크·셰이프 코드 목록에 사용할 수 있습니다.
+
+`CreatePoint`와 `CreateAuxPoint`의 `ApplyAOR=True`는 `with_superelevation(binding)`으로 연결한 측점별 편구배로 배치 원점 주위의 점을 회전합니다. 이후 점과 링크는 회전된 좌표를 참조합니다. 도로 편구배를 연결하지 않으면 계산된 단면 좌표를 그대로 사용하고, 실제 점의 적용 플래그를 코리더 캔트 처리에 전달합니다.
+
+구형 SAC 파일의 두 인자 `EnumType`과 문자열 `FlowSwitch`를 지원합니다. 캔트 수식은 `with_cant(CantBinding(...))`으로 연결한 좌우 레일 표고차와 회전축을 사용합니다. `Math.Acos`와 `Math.Asin`은 라디안 값을 반환하고 `Math.PI`를 사용해 도로 변환할 수 있습니다. `Link.Slope`는 링크 시작점에서 끝점으로 진행할 때의 표고차를 횡거차의 절댓값으로 나눕니다. `IntersectionLinkPointSlope`는 지정한 점에서 뻗는 경사선과 직선 링크의 교차를 계산합니다. `AngleAndDistance`에 각도 기준점이 있으면 부모점에서 기준점을 향하는 방향을 기준으로 각도를 적용합니다.
+
+`CTS1110.pkt`는 XAML에 선언되지 않은 `SubBallastSlope`를 참조합니다. 프로젝트에 맞는 경사를 확인한 뒤 `load_pkt(..., member="CTS1110.pkt", external_inputs={"SubBallastSlope": 값})`으로 전달하세요. 외부 입력 이름은 파일에 선언된 입력 이름을 덮어쓸 수 없습니다.
 
 ### 기존 PKT의 기본값 내보내기
 

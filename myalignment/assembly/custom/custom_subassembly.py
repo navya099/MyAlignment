@@ -47,11 +47,15 @@ class CustomSubassembly(ParameterizedSubassembly):
         if errors:
             raise ValueError(f"{self.name!r}: " + " | ".join(errors))
         points = tuple(
-            AssemblyPoint(point.code, *location)
+            AssemblyPoint(point.code, *location, additional_codes=point.additional_codes, apply_aor=point.apply_aor)
             for point, location in zip(definition.points, coordinates, strict=True)
         )
         links = tuple(
-            AssemblyLink(link.code, points[link.start_index], points[link.end_index], shape_code)
-            for link, shape_code in zip(definition.links, definition._shape_codes, strict=True)
+            AssemblyLink(
+                link.code, points[link.start_index], points[link.end_index],
+                shape_codes[0] if shape_codes else None, additional_codes=link.additional_codes,
+                additional_shape_codes=shape_codes[1:],
+            )
+            for link, shape_codes in zip(definition.links, definition._shape_codes, strict=True)
         )
         return points, links

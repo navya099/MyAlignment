@@ -1,6 +1,6 @@
 # assembly/point.py
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 from enum import Enum
 
@@ -22,19 +22,23 @@ class AssemblyPoint:
     is_parametric: bool = False
     apply_aor: bool | None = field(default=None, kw_only=True)
 
+    additional_codes: tuple[Enum, ...] = field(default=(), kw_only=True)
+
     def __post_init__(self):
+        object.__setattr__(self, "additional_codes", tuple(self.additional_codes))
         if not (math.isfinite(self.x) and math.isfinite(self.z)):
             raise ValueError(f"x/z가 유한하지 않음: x={self.x}, z={self.z}")
+
+    @property
+    def codes(self) -> tuple[Enum, ...]:
+        return ((self.code,) if self.code is not None else ()) + self.additional_codes
 
     @property
     def distance_from_origin(self) -> float:
         return math.hypot(self.x, self.z)
 
     def offset_by(self, dx: float, dz: float) -> "AssemblyPoint":
-        return AssemblyPoint(
-            code=self.code, x=self.x + dx, z=self.z + dz,
-            is_parametric=self.is_parametric, apply_aor=self.apply_aor,
-        )
+        return replace(self, x=self.x + dx, z=self.z + dz)
 
     def __repr__(self) -> str:
         return f"Point({self.code.name}, x={self.x:.3f}, z={self.z:.3f})"
