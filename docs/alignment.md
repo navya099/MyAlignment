@@ -235,3 +235,19 @@ assert isclose(restored.fg_profile.elevation_at(1060), axis.fg_profile.elevation
 `to_landxml()`은 선형 하나와 산출된 종단 기하를 미터 단위 새 파일에 기록합니다. 좌표계 정보, 동적 EG의 원본 TIN 연결, 도면 스타일은 별도로 관리합니다. 원형 종곡선과 LandXML 일본식 3차 곡선과 기하가 다른 기존 방식의 일본식 3차 곡선은 변환 오류로 표시합니다.
 
 오프셋 완화곡선은 `axis.offset_alignment(1.0).to_landxml("offset.xml", spiral_tolerance=0.001)`처럼 미터 단위 허용오차를 지정해 내보냅니다. 해당 완화곡선을 짧은 직선으로 분할하고 각 구간의 ¼·½·¾ 지점에서 편차를 검사합니다. 내보낸 직선 길이에 맞춰 원시 측점과 측점 방정식을 다시 계산합니다. 연결된 종단은 같은 수치의 표고 허용오차로 접선에 근사합니다. Civil 3D 형식으로 저장하려면 `axis.offset_alignment(2.2).to_landxml("offset.xml", civil3d_offset=True)`를 사용합니다. 평행 완화곡선을 `Spiral`과 `OffsetData`로 기록하며, 평면 선형의 요소와 원시 측점은 유지됩니다. 오프셋 측점에 따라 표고가 재매핑된 종단은 1 mm 표고 편차 기준으로 접선에 근사합니다. 두 내보내기 옵션 중 하나를 지정해야 합니다.
+
+## 선형 관계 리포트
+
+`alignment_relationship_report()`는 원본의 시작 측점부터 지정 간격으로 측점을 만들고 끝 측점도 포함합니다. 각 측점에서 원본 접선에 수직인 횡단선을 기준으로 대상 선형마다 가장 가까운 교차점을 선택합니다. 리포트에는 원본·대상 이름, 양쪽 원시 측점과 종단 표고, 원본 진행 방향 기준 우측 양수의 간격띄우기를 기록합니다. 교차점이나 해당 위치의 종단 표고가 없으면 CSV에 빈 칸을 기록합니다.
+
+```python
+from myalignment.alignment import alignment_relationship_report, write_alignment_relationship_csv
+
+rows = alignment_relationship_report(
+    mainline, [siding, loop_track], interval=20.0,
+    start_station=10500.0, end_station=10900.0,
+)
+write_alignment_relationship_csv("선형관계.csv", rows)
+```
+
+표고는 각 선형의 FG를 우선 사용하고, FG가 없으면 EG를 사용합니다. 특정 종단을 사용하려면 `source_profile`이나 대상 선형 이름으로 조회하는 `target_profiles`를 전달합니다.

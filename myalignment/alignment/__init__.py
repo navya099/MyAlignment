@@ -4,6 +4,9 @@ from typing import TYPE_CHECKING
 
 from .curve_label_style import CurveLabelStyle
 from .intersection_result import AlignmentIntersection
+from .relationship_report import (
+    AlignmentRelationshipRow, alignment_relationship_report, write_alignment_relationship_csv,
+)
 from .spiral_label_style import SpiralLabelStyle
 from .table_column import AlignmentTableColumn, TableColumnSpec
 from .table_style import AlignmentTableStyle
@@ -16,6 +19,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "Alignment", "AlignmentBuilder", "SidingAlignment", "AlignmentTableColumn", "AlignmentTableStyle",
+    "AlignmentRelationshipRow", "alignment_relationship_report", "write_alignment_relationship_csv",
     "AlignmentIntersection", "AlignmentTableType", "CurveLabelStyle", "SpiralLabelStyle", "TableColumnSpec",
 ]
 

@@ -54,10 +54,18 @@ class AlignmentQuery:
         if side is None:
             side = AlignmentSide.BOTH
 
-        # 1) 기준점 + 접선 방위각
-        ref_pt = alignment.point_at(station)
-        ref_az = alignment.tangent_at(station)
+        result = AlignmentQuery._nearest_crossing(
+            alignment.point_at(station), alignment.tangent_at(station), other, side,
+        )
+        if result is None:
+            raise ValueError(
+                f"station {station}에서 대상 Alignment와 교차점 없음 "
+                f"(side={side.name})"
+            )
+        return result
 
+    @staticmethod
+    def _nearest_crossing(ref_pt, ref_az, other, side):
         # 2) 수직 방향 (LEFT/RIGHT)
         normals: list[tuple[float, int]] = []  # (방위각, 부호)
         if side in (AlignmentSide.LEFT, AlignmentSide.BOTH):
@@ -73,14 +81,7 @@ class AlignmentQuery:
                 dist = ref_pt.distance_to(pt)
                 candidates.append((sign * dist, sta_other))
 
-        if not candidates:
-            raise ValueError(
-                f"station {station}에서 대상 Alignment와 교차점 없음 "
-                f"(side={side.name})"
-            )
-
-        # 4) 최단 거리 (BOTH는 절댓값 최소)
-        return min(candidates, key=lambda c: abs(c[0]))
+        return min(candidates, key=lambda candidate: abs(candidate[0]), default=None)
 
     # ================================================================
     # Intersection
