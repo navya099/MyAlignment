@@ -145,11 +145,13 @@ class Alignment:
 
         return read_alignment(path, alignment_name, cls)
 
-    def to_landxml(self, path: str | Path) -> None:
-        """선형 하나와 연결 종단을 미터 단위 LandXML 1.2 문서로 쓴다."""
+    def to_landxml(
+        self, path: str | Path, *, spiral_tolerance: float | None = None, civil3d_offset: bool = False,
+    ) -> None:
+        """LandXML 1.2로 쓴다. civil3d_offset은 평행 완화곡선에 OffsetData를 기록한다."""
         from myalignment.alignment._landxml import write_alignment
 
-        write_alignment(self, path)
+        write_alignment(self, path, spiral_tolerance=spiral_tolerance, civil3d_offset=civil3d_offset)
 
     def raw_to_display_station(self, raw_station: float) -> float:
         return self.station_equations.raw_to_display(raw_station)

@@ -189,3 +189,97 @@ def test_name_selection_and_geometry_validation(tmp_path):
     _document(path, item.replace("<End>0 10</End>", "<End>0 8</End>"))
     with pytest.raises(ValueError, match="Line length disagrees"):
         Alignment.from_landxml(path)
+
+
+def test_offset_spirals_export_with_station_and_profile_remapping(tmp_path):
+    from myalignment.alignment.station_equation import StationEquation
+    from myalignment.alignment.station_equation_collection import StationEquationCollection
+    from dataclasses import replace
+
+    axis = Alignment.from_pi_coords(
+        [(0, 0), (100, 0), (120, 100)], radii=[None, 35, None], entry_lengths=[0, 12, 0],
+        start_station=100,
+    )
+    station = axis.entities[1].end_station
+    profile = Profile.from_points([(axis.start_station, 10), (station, 12), (axis.end_station, 13)])
+    axis = replace(axis, profiles=(profile,), station_equations=StationEquationCollection((
+        StationEquation(raw_station_back=station, station_ahead=200),
+    )))
+    shifted = axis.offset_alignment(2)
+    output = tmp_path / "offset.xml"
+    with pytest.raises(ValueError, match="requires spiral_tolerance"):
+        shifted.to_landxml(output)
+    assert not output.exists()
+
+    shifted.to_landxml(output, spiral_tolerance=0.001)
+    restored = Alignment.from_landxml(output)
+    assert len(restored.entities) > len(shifted.entities)
+    assert all(not isinstance(entity, SpiralEntity) for entity in restored)
+    assert restored.entities[0].start_coord.distance_to(shifted.entities[0].start_coord) < 1e-9
+    assert restored.entities[-1].end_coord.distance_to(shifted.entities[-1].end_coord) < 1e-8
+    assert restored.eg_profile.end_station == pytest.approx(restored.end_station)
+    equation = next(iter(restored.station_equations))
+    assert equation.station_ahead == 200
+    assert restored.eg_profile.elevation_at(equation.raw_station_back) == pytest.approx(12)
+    assert restored.point_at(equation.raw_station_back).distance_to(
+        shifted.point_at(next(iter(shifted.station_equations)).raw_station_back)
+    ) < 1e-8
+
+    shifted.to_landxml(output, civil3d_offset=True)
+    restored = Alignment.from_landxml(output)
+    assert len(restored.entities) == len(shifted.entities)
+    assert restored.length == pytest.approx(shifted.length, abs=1e-9)
+    assert restored.eg_profile.end_station == pytest.approx(shifted.end_station)
+
+
+
+@pytest.mark.parametrize(("offset", "is_exit"), [(2.2, False), (-2.2, True)])
+def test_reads_civil_offset_data_and_restores_parallel_cubic(tmp_path, offset, is_exit):
+    x, y = 100.0, 5.0
+    source = _document(tmp_path / "original.xml", f"""
+    <Alignment name="Cubic" length="101" staStart="10">
+      <CoordGeom><Spiral length="101" spiType="japaneseCubic" rot="ccw" radiusStart="INF"
+          radiusEnd="350" totalX="{x}" totalY="{y}">
+        <Start>0 0</Start><End>{y} {x}</End>
+      </Spiral></CoordGeom>
+    </Alignment>
+    """)
+    axis = Alignment.from_landxml(source)
+    if is_exit:
+        axis = axis.reversed_alignment()
+    expected = axis.offset_alignment(offset)
+    entity = expected.entities[0]
+    start, end = entity.start_coord, entity.end_coord
+    r0, r1 = ("350", "INF") if is_exit else ("INF", "350")
+    o0, o1 = (entity.geometry.radius, "INF") if is_exit else ("INF", entity.geometry.radius)
+    output = _document(tmp_path / "civil-offset.xml", f"""
+    <Alignment name="Offset" length="{entity.length}" staStart="10">
+      <CoordGeom><Spiral length="{entity.length}" spiType="japaneseCubic"
+          rot="{'cw' if is_exit else 'ccw'}" radiusStart="{o0}" radiusEnd="{o1}"
+          theta="{math.degrees(math.atan(3*y/x))}">
+        <Start>{start.y} {start.x}</Start><End>{end.y} {end.x}</End>
+        <Feature code="OffsetData" source="Autodesk Civil 3D">
+          <Property label="OffsetDistance" value="{offset}" />
+          <Property label="OriginalLength" value="101" />
+          <Property label="OrgStartRadius" value="{r0}" />
+          <Property label="OrgEndRadius" value="{r1}" />
+          <Property label="OffStartParam" value="0" />
+          <Property label="OffEndParam" value="1" />
+        </Feature>
+      </Spiral></CoordGeom>
+    </Alignment>
+    """)
+    restored = Alignment.from_landxml(output)
+    for fraction in (0, 0.2, 0.5, 0.8, 1):
+        station = expected.start_station + fraction * expected.length
+        assert restored.point_at(station).distance_to(expected.point_at(station)) < 1e-8
+
+    exported = tmp_path / "civil-style.xml"
+    restored.to_landxml(exported, civil3d_offset=True)
+    node = ET.parse(exported).find(".//Spiral/Feature[@code='OffsetData']", TAGS)
+    assert node is not None
+    assert float(node.find("Property[@label='OffsetDistance']", TAGS).get("value")) == pytest.approx(offset)
+    round_trip = Alignment.from_landxml(exported)
+    assert round_trip.point_at(expected.start_station + expected.length / 2).distance_to(
+        expected.point_at(expected.start_station + expected.length / 2)
+    ) < 1e-8

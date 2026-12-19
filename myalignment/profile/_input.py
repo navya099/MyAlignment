@@ -66,7 +66,7 @@ def _curve_lengths(spec: CurveSpec, row: int) -> tuple[float, float] | None:
 
 
 def _same_station(a: float, b: float) -> bool:
-    return math.isclose(a, b, rel_tol=0, abs_tol=max(1e-12, 2 * math.ulp(a), 2 * math.ulp(b)))
+    return math.isclose(a, b, rel_tol=0, abs_tol=max(1e-11, 2 * math.ulp(a), 2 * math.ulp(b)))
 
 
 def _pvi_curve(previous, current, following, lengths, row):
