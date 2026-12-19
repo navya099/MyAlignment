@@ -323,3 +323,24 @@ assert data.total_cut_volume == data.total_fill_volume == 600.0
 - 종단 이름이 다르면 `profile_names=("설계 종단", "현황 종단")`으로 FG, EG 순서로 지정합니다. 렌더러의 `fg_profile_name`, `eg_profile_name`으로 공통 이름을 지정할 수도 있습니다. 이름을 생략하면 기본 이름 `FG`, `EG`와 종단 유형을 순서대로 확인합니다.
 - `sample_interval`의 기본값은 50m입니다. 공통 구간의 시작점에서 간격을 계산하고 끝점을 포함합니다. 분할 뷰는 이 간격을 유지하면서 패널 경계에 값을 추가합니다. `alignment=`을 전달하면 측점 행에 측점 방정식을 적용합니다.
 - `EarthworkBandGenerator.generate()`의 체적은 종단면 면적에 일정한 폭을 곱한 추정치입니다. `net_volume`은 성토량에서 절토량을 뺀 값입니다.
+
+## 본선 계획고를 따라가는 측선 종단
+
+`SidingAlignment`는 유치선이나 부본선의 평면 선형에 본선 계획고를 전 구간 연결합니다. 대응표에는 `(측선 원시 측점, 본선 원시 측점)`을 두 선형의 진행 방향으로 증가하도록 지정합니다. 첫 행과 마지막 행은 측선의 시작과 끝이어야 하며, 각 행 사이의 대응 측점은 선형 보간합니다.
+
+```python
+from myalignment.alignment import SidingAlignment
+
+link = SidingAlignment(
+    siding, lambda: mainline,
+    ((siding.start_station, 10500.0), (siding.end_station, 10800.0)),
+)
+section_axis = link.alignment
+
+with mainline.modify() as edit:
+    edit.update_profile(revised_design_profile)
+mainline = edit.result
+updated_axis = link.alignment
+```
+
+`link.alignment`를 읽을 때마다 공급 함수가 반환하는 최신 본선 계획 종단을 해석합니다. 반환값은 해당 시점의 일반 `Alignment` 스냅샷으로, 코리더와 종단 조회에 사용할 수 있습니다. 본선에 계획 종단이 여러 개면 `mainline_profile_name`으로 지정합니다.

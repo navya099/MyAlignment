@@ -12,9 +12,10 @@ from .table_type import AlignmentTableType
 if TYPE_CHECKING:
     from .alignment import Alignment
     from .alignment_builder import AlignmentBuilder
+    from .siding_alignment import SidingAlignment
 
 __all__ = [
-    "Alignment", "AlignmentBuilder", "AlignmentTableColumn", "AlignmentTableStyle",
+    "Alignment", "AlignmentBuilder", "SidingAlignment", "AlignmentTableColumn", "AlignmentTableStyle",
     "AlignmentIntersection", "AlignmentTableType", "CurveLabelStyle", "SpiralLabelStyle", "TableColumnSpec",
 ]
 
@@ -29,6 +30,10 @@ def __getattr__(name: str):
         from .alignment_builder import AlignmentBuilder
 
         return AlignmentBuilder
+    if name == "SidingAlignment":
+        from .siding_alignment import SidingAlignment
+
+        return SidingAlignment
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
