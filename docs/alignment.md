@@ -251,3 +251,18 @@ write_alignment_relationship_csv("선형관계.csv", rows)
 ```
 
 표고는 각 선형의 FG를 우선 사용하고, FG가 없으면 EG를 사용합니다. 특정 종단을 사용하려면 `source_profile`이나 대상 선형 이름으로 조회하는 `target_profiles`를 전달합니다.
+
+## 선형 증분측점보고서
+
+`alignment_station_report()`는 지정 간격의 원시 측점과 종료 측점을 조회합니다. CSV 열은 `station`, `x`, `y`, `z`, `tangent_angle_deg`, `elevation`입니다. 접선각은 월드 +X축에서 반시계 방향으로 잰 도 단위 값입니다. `z`와 `elevation`은 같은 종단 표고를 기록하며, 해당 측점에 종단 표고가 없으면 두 열이 비어 있습니다.
+
+```python
+from myalignment.alignment import alignment_station_report, write_alignment_station_csv
+
+rows = alignment_station_report(mainline, interval=20.0, start_station=10500.0, end_station=10900.0)
+write_alignment_station_csv("증분측점.csv", rows)
+```
+
+`profile`을 생략하면 계획 종단(FG), 현황 종단(EG) 순으로 선택합니다. 특정 종단을 사용하려면 `profile`로 지정합니다.
+
+`include_horizontal_curve_points=True`를 지정하면 완화곡선과 원곡선의 시작·끝 측점이 추가됩니다. `include_vertical_geometry_points=True`를 지정하면 선택한 종단의 종곡선 시작(VPC/BVC), 종단 교점(PVI), 종곡선 끝(VPT/EVC)이 추가됩니다. 지정한 출력 범위 안에서 중복 측점은 한 행으로 합칩니다. PVI 행의 표고는 해당 측점에서 계산한 종단 표고입니다.
