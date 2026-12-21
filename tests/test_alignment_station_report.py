@@ -50,3 +50,15 @@ def test_station_report_optionally_includes_plan_and_profile_geometry_points():
     }
     stations = [row.station for row in combined]
     assert stations == sorted({row.station for row in vertical} | curve_stations)
+
+
+@pytest.mark.parametrize(("start", "end", "expected"), [
+    (234, 300, [234, 240, 260, 280, 300]),
+    (240, 294, [240, 260, 280, 294]),
+    (-34, 14, [-34, -20, 0, 14]),
+    (234, 234, [234]),
+])
+def test_aligns_report_to_multiples_of_interval(start, end, expected):
+    axis = Alignment.from_pi_coords([(0, 0), (100, 0)], start_station=start)
+    rows = alignment_station_report(axis, 20, end_station=end, align_to_interval=True)
+    assert [row.station for row in rows] == expected

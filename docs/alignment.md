@@ -266,3 +266,5 @@ write_alignment_station_csv("증분측점.csv", rows)
 `profile`을 생략하면 계획 종단(FG), 현황 종단(EG) 순으로 선택합니다. 특정 종단을 사용하려면 `profile`로 지정합니다.
 
 `include_horizontal_curve_points=True`를 지정하면 완화곡선과 원곡선의 시작·끝 측점이 추가됩니다. `include_vertical_geometry_points=True`를 지정하면 선택한 종단의 종곡선 시작(VPC/BVC), 종단 교점(PVI), 종곡선 끝(VPT/EVC)이 추가됩니다. 지정한 출력 범위 안에서 중복 측점은 한 행으로 합칩니다. PVI 행의 표고는 해당 측점에서 계산한 종단 표고입니다.
+
+`align_to_interval=True`를 지정하면 원시 측점 0을 기준으로 간격의 정수배를 포함합니다. 예를 들어 시작 234, 끝 300, 간격 20이면 `234, 240, 260, 280, 300`을 출력합니다. 기본값은 시작 측점 기준입니다.

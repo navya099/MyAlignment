@@ -12,7 +12,9 @@ if TYPE_CHECKING:
     from myalignment.profile.profile import Profile
 
 
-def report_stations(alignment: Alignment, interval: float, start_station, end_station) -> list[float]:
+def report_stations(
+    alignment: Alignment, interval: float, start_station, end_station, *, align_to_interval: bool = False,
+) -> list[float]:
     if not alignment.is_valid:
         raise ValueError("The report requires a valid source alignment")
     if not math.isfinite(interval) or interval <= 0:
@@ -24,6 +26,13 @@ def report_stations(alignment: Alignment, interval: float, start_station, end_st
     step_count = (end - start) / interval
     if not math.isfinite(step_count) or (start < end and start + interval == start):
         raise ValueError("The interval is too small for the station range")
+    if align_to_interval and start < end:
+        first, last = start / interval, end / interval
+        if not (math.isfinite(first) and math.isfinite(last)):
+            raise ValueError("The interval is too small for the station range")
+        grid = (index * interval for index in range(math.floor(first) + 1, math.ceil(last)))
+        return [start, *(station for station in grid if start < station < end), end]
+
     stations = [start + index * interval for index in range(math.ceil(step_count))]
     if stations and math.isclose(stations[-1], end, rel_tol=0, abs_tol=math.ulp(end)):
         stations.pop()

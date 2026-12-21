@@ -36,15 +36,19 @@ def alignment_station_report(
     start_station: float | None = None,
     end_station: float | None = None,
     profile: Profile | None = None,
+    align_to_interval: bool = False,
     include_horizontal_curve_points: bool = False,
     include_vertical_geometry_points: bool = False,
 ) -> tuple[AlignmentStationRow, ...]:
     """Sample raw stations, including both endpoints, with world XY and profile Z.
 
+    With align_to_interval, intermediate stations are multiples of interval from raw station zero.
     The tangent angle is measured counterclockwise from world +X in degrees.
     Z and elevation both represent the selected profile's elevation.
     """
-    stations = report_stations(alignment, interval, start_station, end_station)
+    stations = report_stations(
+        alignment, interval, start_station, end_station, align_to_interval=align_to_interval,
+    )
     profile = profile if profile is not None else alignment.fg_profile or alignment.eg_profile
     extra_stations = []
     if include_horizontal_curve_points:
