@@ -329,7 +329,15 @@ assert data.total_cut_volume == data.total_fill_volume == 600.0
 `SidingAlignment`는 유치선이나 부본선의 평면 선형에 본선 계획고를 전 구간 연결합니다. 대응표에는 `(측선 원시 측점, 본선 원시 측점)`을 두 선형의 진행 방향으로 증가하도록 지정합니다. 첫 행과 마지막 행은 측선의 시작과 끝이어야 하며, 각 행 사이의 대응 측점은 선형 보간합니다.
 
 ```python
-from myalignment.alignment import SidingAlignment
+from myalignment.alignment import Alignment, SidingAlignment
+from myalignment.profile import Profile
+
+mainline = Alignment.from_pi_coords(
+    [(0, 0), (500, 0)], name="본선", start_station=10400.0,
+    profiles=(Profile.from_pvis([(10400, 100), (10650, 104, 80), (10900, 102)], name="계획고"),),
+)
+siding = Alignment.from_pi_coords([(100, 5), (400, 5)], name="부본선")
+revised_design_profile = Profile.from_pvis([(10400, 101), (10650, 105, 80), (10900, 103)], name="계획고")
 
 link = SidingAlignment(
     siding, lambda: mainline,
