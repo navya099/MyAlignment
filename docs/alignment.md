@@ -241,7 +241,15 @@ assert isclose(restored.fg_profile.elevation_at(1060), axis.fg_profile.elevation
 `alignment_relationship_report()`는 원본의 시작 측점부터 지정 간격으로 측점을 만들고 끝 측점도 포함합니다. 각 측점에서 원본 접선에 수직인 횡단선을 기준으로 대상 선형마다 가장 가까운 교차점을 선택합니다. 리포트에는 원본·대상 이름, 양쪽 원시 측점과 종단 표고, 원본 진행 방향 기준 우측 양수의 간격띄우기를 기록합니다. 교차점이나 해당 위치의 종단 표고가 없으면 CSV에 빈 칸을 기록합니다.
 
 ```python
-from myalignment.alignment import alignment_relationship_report, write_alignment_relationship_csv
+from myalignment.alignment import Alignment, alignment_relationship_report, write_alignment_relationship_csv
+from myalignment.profile import Profile
+
+mainline = Alignment.from_pi_coords(
+    [(0, 0), (500, 0)], name="본선", start_station=10400.0,
+    profiles=(Profile.from_pvis([(10400, 100), (10650, 104, 80), (10900, 102)], name="계획고"),),
+)
+siding = Alignment.from_pi_coords([(150, -5), (450, -5)], name="부본선")
+loop_track = Alignment.from_pi_coords([(100, 5), (500, 5)], name="유치선")
 
 rows = alignment_relationship_report(
     mainline, [siding, loop_track], interval=20.0,
@@ -257,7 +265,13 @@ write_alignment_relationship_csv("선형관계.csv", rows)
 `alignment_station_report()`는 지정 간격의 원시 측점과 종료 측점을 조회합니다. CSV 열은 `station`, `x`, `y`, `z`, `tangent_angle_deg`, `elevation`입니다. 접선각은 월드 +X축에서 반시계 방향으로 잰 도 단위 값입니다. `z`와 `elevation`은 같은 종단 표고를 기록하며, 해당 측점에 종단 표고가 없으면 두 열이 비어 있습니다.
 
 ```python
-from myalignment.alignment import alignment_station_report, write_alignment_station_csv
+from myalignment.alignment import Alignment, alignment_station_report, write_alignment_station_csv
+from myalignment.profile import Profile
+
+mainline = Alignment.from_pi_coords(
+    [(0, 0), (500, 0)], name="본선", start_station=10400.0,
+    profiles=(Profile.from_pvis([(10400, 100), (10650, 104, 80), (10900, 102)], name="계획고"),),
+)
 
 rows = alignment_station_report(mainline, interval=20.0, start_station=10500.0, end_station=10900.0)
 write_alignment_station_csv("증분측점.csv", rows)
